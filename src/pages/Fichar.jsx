@@ -23,6 +23,10 @@ const MIN_SALIDA_SOSPECHOSA = 30
 //
 // Ahora: el token se saca de la URL al instante (queda solo en memoria) y el
 // empleado confirma con un botón que dice qué se va a registrar.
+//
+// Sin cámara (23/11): «No puedo escanear el QR» arma el mismo "escaneo" pero
+// sin token; la base comprueba con el GPS que esté en el local (SQL 62) y la
+// marca queda «sin QR» para el encargado. Sin geocerca configurada no aparece.
 export default function FicharPage() {
   const [params] = useSearchParams()
   const navigate = useNavigate()
@@ -31,10 +35,11 @@ export default function FicharPage() {
   const {
     empleado, marcasJornada, dentro, abandonada, entradaAbierta,
     minutosJornada, proximaMarca, ultimaMarca, salidaCorregible,
-    loading, error, fichar,
+    sinQr, loading, error, fichar,
   } = useFichaje()
 
-  // Escaneo pendiente de confirmar: { token, en } (solo en memoria).
+  // Escaneo pendiente de confirmar: { token, en, sinQr } (solo en memoria).
+  // Sin QR, token es null.
   const [escaneo, setEscaneo] = useState(null)
   // null | { fase: 'ubicando' } | { fase: 'ok', res } | { fase: 'error', msg }
   const [resultado, setResultado] = useState(null)
@@ -49,6 +54,11 @@ export default function FicharPage() {
     navigate('/fichar', { replace: true })
   }, [tokenUrl, navigate])
 
+  const empezarSinQr = () => {
+    setEscaneo({ token: null, en: Date.now(), sinQr: true })
+    setResultado(null)
+  }
+
   // Vencimiento del escaneo sin confirmar.
   useEffect(() => {
     if (!escaneo) return
@@ -60,14 +70,14 @@ export default function FicharPage() {
   const confirmar = async (opciones) => {
     if (!escaneo || enCurso.current) return
     enCurso.current = true
-    const { token } = escaneo
+    const { token, sinQr: modoSinQr = false } = escaneo
     setEscaneo(null)
     setResultado({ fase: 'ubicando' })
     try {
       const res = await fichar(token, opciones)
       setResultado({ fase: 'ok', res })
     } catch (err) {
-      setResultado({ fase: 'error', msg: err.message })
+      setResultado({ fase: 'error', msg: err.message, sinQr: modoSinQr })
     } finally {
       enCurso.current = false
     }
@@ -100,8 +110,18 @@ export default function FicharPage() {
 
         {/* Confirmación del escaneo */}
         {pideConfirmacion && (
-          <div className="rounded-2xl p-5 space-y-4"
+          <div className="rounded-2xl p-5 space-y-4" data-confirmar
             style={{ background: 'var(--bg-card)', border: '1px solid var(--accent-border)' }}>
+            {escaneo.sinQr && (
+              <p className="rounded-xl px-3 py-2.5 flex items-start gap-2 text-xs" data-aviso-sin-qr
+                style={{ background: 'var(--accent-soft)', color: 'var(--text-secondary)' }}>
+                <MapPin size={14} className="mt-0.5 flex-shrink-0" style={{ color: 'var(--accent-lift)' }} />
+                <span>
+                  Sin QR: tu ubicación tiene que dar que estás en el local. La marca queda como
+                  «sin QR» para que la vea el encargado.
+                </span>
+              </p>
+            )}
             {proximaMarca === 'salida' ? (
               <>
                 <div className="text-center space-y-1">
@@ -217,8 +237,15 @@ export default function FicharPage() {
             </p>
             <p className="text-sm" style={{ color: '#F2708C' }}>{resultado.msg}</p>
             <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
-              Volvé a escanear el QR del local para reintentar.
+              {resultado.sinQr
+                ? 'Acercate al local y volvé a intentar, o escaneá el QR.'
+                : 'Volvé a escanear el QR del local para reintentar.'}
             </p>
+            {sinQr && empleado && (
+              <BotonSinQr onClick={empezarSinQr}>
+                {resultado.sinQr ? 'Volver a intentar sin QR' : 'No puedo escanear el QR'}
+              </BotonSinQr>
+            )}
           </div>
         )}
 
@@ -237,6 +264,18 @@ export default function FicharPage() {
               Abrí la cámara del celu y apuntá al QR pegado en el local.
               Después confirmás si es tu entrada o tu salida.
             </p>
+            {empleado && !loading && (sinQr ? (
+              <div className="w-full pt-2 space-y-1.5" style={{ borderTop: '1px solid var(--border)' }}>
+                <BotonSinQr onClick={empezarSinQr}>No puedo escanear el QR</BotonSinQr>
+                <p className="text-[11px]" style={{ color: 'var(--text-xmuted)' }}>
+                  Si la cámara no anda: fichás con tu ubicación, estando en el local.
+                </p>
+              </div>
+            ) : (
+              <p className="text-[11px]" data-sin-qr-no style={{ color: 'var(--text-xmuted)' }}>
+                ¿No podés escanear el QR? Avisale al encargado para que cargue tu marca.
+              </p>
+            ))}
           </div>
         )}
 
@@ -310,6 +349,12 @@ export default function FicharPage() {
                           manual
                         </span>
                       )}
+                      {m.origen === 'sin_qr' && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-md" data-marca-sin-qr
+                          style={{ background: 'var(--accent-soft)', color: 'var(--text-muted)' }}>
+                          sin QR
+                        </span>
+                      )}
                     </span>
                     <span className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
                       {fmtHora(m.ts)}
@@ -330,6 +375,16 @@ export default function FicharPage() {
         )}
       </div>
     </div>
+  )
+}
+
+function BotonSinQr({ onClick, children }) {
+  return (
+    <button onClick={onClick} data-boton-sin-qr
+      className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold"
+      style={{ background: 'transparent', color: 'var(--accent-lift)', border: '1px solid var(--accent-border)' }}>
+      <MapPin size={15} /> {children}
+    </button>
   )
 }
 

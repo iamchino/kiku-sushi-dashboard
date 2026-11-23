@@ -24,7 +24,9 @@ export default function PuntosQRSection({ horas }) {
     <div className="space-y-4">
       <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
         Imprimí el QR y pegalo en el local. Al escanearlo, el empleado ficha con su propio login —
-        la <b>geocerca</b> exige además estar físicamente ahí.
+        la <b>geocerca</b> exige además estar físicamente ahí. Con la geocerca configurada, quien no
+        puede escanear (por ejemplo, con la cámara rota) ficha desde «No puedo escanear el QR», solo con
+        su ubicación; esas marcas quedan como «sin QR» en Fichajes.
       </p>
 
       {error && (
@@ -156,7 +158,7 @@ function PuntoCard({ punto, actualizarPunto, regenerarToken }) {
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs flex items-center gap-1.5" style={{ color: tieneGeo ? '#3FBF8A' : '#E8A23F' }}>
             <MapPin size={12} />
-            {tieneGeo ? `Geocerca activa (${punto.lat.toFixed(5)}, ${punto.lng.toFixed(5)})` : 'Sin geocerca: falta capturar la ubicación'}
+            {tieneGeo ? `Geocerca activa (${punto.lat.toFixed(5)}, ${punto.lng.toFixed(5)})` : 'Sin geocerca: falta capturar la ubicación (sin ella no se puede fichar sin QR)'}
           </span>
         </div>
         <div className="flex items-center gap-2">

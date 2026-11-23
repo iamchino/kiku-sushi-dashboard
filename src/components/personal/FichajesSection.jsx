@@ -256,6 +256,11 @@ function TurnoCard({ turno: t, nombre, onEditarMarca, onBorrarMarca, onCargarSal
                   <Moon size={9} /> +1 día
                 </span>
               )}
+              {(t.entradaMarca?.origen === 'sin_qr' || t.salidaMarca?.origen === 'sin_qr') && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-md font-medium" data-turno-sin-qr
+                  title="Fichó sin escanear el QR, con su ubicación en el local"
+                  style={{ background: 'rgba(110,142,251,0.14)', color: '#8FA8FF' }}>sin QR</span>
+              )}
               {t.anomalia === 'sin_entrada' && (
                 <span className="text-[10px] px-1.5 py-0.5 rounded-md font-medium"
                   style={{ background: 'rgba(242,112,140,0.12)', color: '#F2708C' }}>salida sin entrada</span>
@@ -318,7 +323,12 @@ function MarcaMeta({ f }) {
         <span className="text-[10px] px-1.5 py-0.5 rounded-md font-medium"
           style={{ background: 'rgba(232,162,63,0.14)', color: '#E8A23F' }}>manual</span>
       )}
-      {f.origen === 'qr' && f.distancia_m != null && (
+      {f.origen === 'sin_qr' && (
+        <span className="text-[10px] px-1.5 py-0.5 rounded-md font-medium" data-marca-sin-qr
+          title="El empleado no escaneó el QR: fichó con su ubicación, estando en el local"
+          style={{ background: 'rgba(110,142,251,0.14)', color: '#8FA8FF' }}>sin QR</span>
+      )}
+      {(f.origen === 'qr' || f.origen === 'sin_qr') && f.distancia_m != null && (
         <span className="text-[10px] flex items-center gap-0.5" style={{ color: 'var(--text-xmuted)' }}>
           <MapPin size={10} /> {f.distancia_m} m
         </span>

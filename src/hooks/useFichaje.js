@@ -31,9 +31,13 @@ const MS_HORA = 3600 * 1000
 //  - dentro: si la última marca es 'entrada' y no está abandonada
 //  - entradaAbierta: desde cuándo está trabajando (puede ser de ayer)
 //  - minutosJornada: minutos de la jornada en curso / última del día
-//  - fichar(token): pide GPS y llama la RPC fichar() con la geocerca
+//  - fichar(token): pide GPS y llama la RPC fichar() con la geocerca. Con
+//    token null ficha SIN QR: solo con la ubicación (SQL 62).
+//  - sinQr: true si se puede fichar sin QR (hay un punto con geocerca); false
+//    si no, o si la base todavía no tiene el SQL 62.
 export function useFichaje() {
   const [empleado, setEmpleado] = useState(null)
+  const [sinQr, setSinQr]       = useState(false)
   const [marcas, setMarcas]     = useState([])
   const [loading, setLoading]   = useState(true)
   const [error, setError]       = useState(null)
@@ -51,6 +55,11 @@ export function useFichaje() {
         .maybeSingle()
       if (e1) throw e1
       setEmpleado(emp)
+
+      // ¿Se puede fichar sin QR? No frena la pantalla: si falla, no hay botón.
+      supabase.rpc('fichar_sin_qr_disponible')
+        .then(({ data, error: eq }) => setSinQr(!eq && data === true))
+        .catch(() => setSinQr(false))
 
       if (emp) {
         const desde = new Date(Date.now() - HORAS_VENTANA * 3600 * 1000).toISOString()
@@ -107,7 +116,7 @@ export function useFichaje() {
     // ser que esa salida haya sido un escaneo fantasma a mitad del turno.
     const previa = marcas[marcas.length - 2] || null
     const salidaCorregible = Boolean(
-      ultima && ultima.tipo === 'salida' && ultima.origen === 'qr' &&
+      ultima && ultima.tipo === 'salida' && (ultima.origen === 'qr' || ultima.origen === 'sin_qr') &&
       (now - new Date(ultima.ts)) < HORAS_SALIDA_CORREGIBLE * MS_HORA &&
       previa && previa.tipo === 'entrada' &&
       (now - new Date(previa.ts)) < HORAS_TURNO_ABANDONADO * MS_HORA,
@@ -131,7 +140,7 @@ export function useFichaje() {
   //  - corregirSalida: mover a ahora la última salida (fue un escaneo fantasma)
   // Devuelve { tipo, ts, mensaje }.
   const fichar = useCallback(async (token, { tipoEsperado = null, corregirSalida = false } = {}) => {
-    const ubic = await obtenerUbicacion()
+    const ubic = await obtenerUbicacion(token ? {} : { maximumAge: 0 })
     const base = {
       p_token: token,
       p_lat: ubic.lat,
@@ -145,6 +154,7 @@ export function useFichaje() {
     })
     // Base sin la migración 20260916000000: la firma nueva no existe.
     if (e && (e.code === 'PGRST202' || e.code === '42883')) {
+      if (!token) throw new Error('Fichar sin el QR todavía no está habilitado. Escaneá el QR o avisale al encargado.')
       if (corregirSalida) {
         throw new Error('La corrección de salida todavía no está habilitada. Avisale al encargado.')
       }
@@ -167,6 +177,7 @@ export function useFichaje() {
     proximaMarca: estado.proximaMarca,
     ultimaMarca: estado.ultima,
     salidaCorregible: estado.salidaCorregible,
+    sinQr,
     loading,
     error,
     fichar,

@@ -139,7 +139,10 @@ export function fmtFechaHora(ts) {
 
 // Pide la ubicación al navegador. Devuelve { lat, lng, precision_m } o lanza
 // un Error con mensaje entendible para mostrar en pantalla.
-export function obtenerUbicacion({ timeout = 12000 } = {}) {
+// maximumAge 0 = una ubicación nueva, no la última que guardó el celular: sin
+// QR la ubicación es la única prueba, y al reintentar (ya en el local) no tiene
+// que volver a usar la de recién, de cuando estaba lejos.
+export function obtenerUbicacion({ timeout = 12000, maximumAge = 30000 } = {}) {
   return new Promise((resolve, reject) => {
     if (!('geolocation' in navigator)) {
       reject(new Error('Este dispositivo no soporta ubicación. Probá desde el celular.'))
@@ -159,7 +162,7 @@ export function obtenerUbicacion({ timeout = 12000 } = {}) {
         }
         reject(new Error(msgs[err.code] || 'Error obteniendo la ubicación.'))
       },
-      { enableHighAccuracy: true, timeout, maximumAge: 30000 },
+      { enableHighAccuracy: true, timeout, maximumAge },
     )
   })
 }
