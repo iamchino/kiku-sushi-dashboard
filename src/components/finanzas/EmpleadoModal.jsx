@@ -1,13 +1,18 @@
 import { useState } from 'react'
-import { AlertTriangle, UserCog } from 'lucide-react'
+import { AlertTriangle, BadgeCheck, UserCog } from 'lucide-react'
 import { Field, Select, TextArea, ModalShell } from './fields'
+import { edad, estadoCarnet, validarDatosLegajo } from '../../lib/carnet'
 
 const EMPTY = {
   nombre: '', apellido: '', puesto: '', sueldo_base: '', tipo_sueldo: 'fijo',
   fecha_ingreso: '', cuit_cuil: '', cbu: '', alias: '', telefono: '',
   frecuencia_pago: 'mensual', dia_pago: '', dia_pago_semana: '6',
   activo: true, notas: '',
+  // Ficha nueva (SQL 63): solo se muestran y se mandan si la base los tiene.
+  fecha_nacimiento: '', domicilio: '', carnet_manipulacion_numero: '', carnet_manipulacion_vence: '',
 }
+
+const COLOR_CARNET = { vencido: '#F2708C', por_vencer: '#E8A23F', vigente: '#3FBF8A', sin_dato: 'var(--text-xmuted)' }
 
 const DIAS_SEMANA = [
   { value: '1', label: 'Lunes' },
@@ -19,7 +24,9 @@ const DIAS_SEMANA = [
   { value: '0', label: 'Domingo' },
 ]
 
-export default function EmpleadoModal({ initial, onClose, onSave }) {
+// `legajoNuevo`: la base tiene el SQL 63 (fecha de nacimiento, domicilio y
+// carnet de manipulación). Sin él, esos campos no aparecen.
+export default function EmpleadoModal({ initial, onClose, onSave, legajoNuevo = false }) {
   const [form, setForm] = useState(() => initial
     ? {
         ...EMPTY, ...initial,
@@ -28,6 +35,10 @@ export default function EmpleadoModal({ initial, onClose, onSave }) {
         frecuencia_pago: initial.frecuencia_pago || 'mensual',
         dia_pago: initial.dia_pago ?? '',
         dia_pago_semana: initial.dia_pago_semana != null ? String(initial.dia_pago_semana) : '6',
+        fecha_nacimiento: initial.fecha_nacimiento?.slice(0, 10) || '',
+        domicilio: initial.domicilio || '',
+        carnet_manipulacion_numero: initial.carnet_manipulacion_numero || '',
+        carnet_manipulacion_vence: initial.carnet_manipulacion_vence?.slice(0, 10) || '',
       }
     : EMPTY)
   const [saving, setSaving] = useState(false)
@@ -37,6 +48,14 @@ export default function EmpleadoModal({ initial, onClose, onSave }) {
   const handleSubmit = async (e) => {
     e.preventDefault()
     if (!form.nombre.trim()) { setErr('El nombre es obligatorio.'); return }
+    if (legajoNuevo) {
+      const problema = validarDatosLegajo({
+        fecha_nacimiento: form.fecha_nacimiento,
+        domicilio: form.domicilio?.trim(),
+        carnet_manipulacion_numero: form.carnet_manipulacion_numero?.trim(),
+      })
+      if (problema) { setErr(problema); return }
+    }
     setSaving(true); setErr(null)
     const payload = {
       nombre: form.nombre.trim(),
@@ -56,6 +75,12 @@ export default function EmpleadoModal({ initial, onClose, onSave }) {
         : null,
       activo: form.activo === true || form.activo === 'true',
       notas: form.notas?.trim() || null,
+      ...(legajoNuevo ? {
+        fecha_nacimiento: form.fecha_nacimiento || null,
+        domicilio: form.domicilio?.trim() || null,
+        carnet_manipulacion_numero: form.carnet_manipulacion_numero?.trim() || null,
+        carnet_manipulacion_vence: form.carnet_manipulacion_vence || null,
+      } : {}),
     }
     try {
       await onSave(payload)
@@ -110,10 +135,47 @@ export default function EmpleadoModal({ initial, onClose, onSave }) {
           <Field label="CUIT / CUIL" value={form.cuit_cuil} onChange={v => set('cuit_cuil', v)} placeholder="20-12345678-9" inputMode="numeric" />
           <Field label="Teléfono" value={form.telefono} onChange={v => set('telefono', v)} placeholder="+54 9 11 …" inputMode="tel" />
         </div>
+        {legajoNuevo && (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Fecha de nacimiento" value={form.fecha_nacimiento} onChange={v => set('fecha_nacimiento', v)} type="date" />
+              <div className="flex items-end pb-2.5">
+                {edad(form.fecha_nacimiento) !== null && edad(form.fecha_nacimiento) >= 0 && (
+                  <p className="text-[11px]" data-edad style={{ color: 'var(--text-muted)' }}>{edad(form.fecha_nacimiento)} años</p>
+                )}
+              </div>
+            </div>
+            <Field label="Domicilio actual" value={form.domicilio} onChange={v => set('domicilio', v)} placeholder="Calle, número, piso/depto, ciudad" maxLength={300} />
+          </>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <Field label="CBU" value={form.cbu} onChange={v => set('cbu', v.replace(/\D/g, ''))} placeholder="22 dígitos" inputMode="numeric" maxLength={22} />
           <Field label="Alias" value={form.alias} onChange={v => set('alias', v)} placeholder="mi.alias.banco" />
         </div>
+        {legajoNuevo && (
+          <div className="rounded-lg px-3 py-2.5 space-y-2.5" data-carnet
+            style={{ border: '1px solid var(--border)', background: 'var(--bg-input)' }}>
+            <p className="flex items-center gap-1.5 text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+              <BadgeCheck size={14} /> Carnet de manipulación de alimentos
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Número (opcional)" value={form.carnet_manipulacion_numero} onChange={v => set('carnet_manipulacion_numero', v)} maxLength={60} />
+              <Field label="Vence" value={form.carnet_manipulacion_vence} onChange={v => set('carnet_manipulacion_vence', v)} type="date" />
+            </div>
+            {(() => {
+              const e = estadoCarnet(form.carnet_manipulacion_vence || null)
+              return (
+                <p className="text-[11px]" data-estado-carnet={e.estado} style={{ color: COLOR_CARNET[e.estado] }}>
+                  {e.estado === 'sin_dato'
+                    ? 'Con la fecha de vencimiento, el sistema avisa un mes antes en Inicio y en Personal → Empleados.'
+                    : e.estado === 'vigente'
+                      ? `${e.texto}. Se avisa desde un mes antes.`
+                      : `${e.texto}. Hay que renovarlo y cargar la fecha nueva.`}
+                </p>
+              )
+            })()}
+          </div>
+        )}
         <Select label="Estado" value={String(form.activo)} onChange={v => set('activo', v === 'true')}
           options={[{ value: 'true', label: 'Activo' }, { value: 'false', label: 'Inactivo / baja' }]} />
         <TextArea label="Notas" value={form.notas} onChange={v => set('notas', v)} placeholder="Observaciones…" />

@@ -5,6 +5,8 @@ import {
 } from 'lucide-react'
 import { format } from 'date-fns'
 import { es } from 'date-fns/locale'
+import { usePermisos } from '../context/usePermisos'
+import AvisoCarnets from '../components/inicio/AvisoCarnets'
 
 // Accesos preferidos: tarjetas grandes y destacadas.
 const ACCESOS = [
@@ -38,6 +40,7 @@ const SECUNDARIOS = [
 
 export default function Inicio() {
   const hoy = format(new Date(), "EEEE d 'de' MMMM, yyyy", { locale: es })
+  const { puede } = usePermisos()
 
   return (
     <div className="p-6 space-y-8 max-w-5xl mx-auto">
@@ -56,6 +59,9 @@ export default function Inicio() {
           <p className="text-sm mt-1 capitalize" style={{ color: 'var(--text-xmuted)' }}>{hoy}</p>
         </div>
       </div>
+
+      {/* Carnets de manipulación por vencer: solo para quien ve Personal */}
+      {puede('personal') && <AvisoCarnets />}
 
       {/* Accesos preferidos */}
       <div>

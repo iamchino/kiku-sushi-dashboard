@@ -1,9 +1,13 @@
-import { useState } from 'react'
-import { Plus, Edit2, Trash2, Users, AlertTriangle } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Plus, Edit2, Trash2, Users, AlertTriangle, BadgeCheck } from 'lucide-react'
 import { useEmpleados } from '../../hooks/useEmpleados'
 import { fmtMoney } from '../../lib/finanzas'
 import EmpleadoModal from '../finanzas/EmpleadoModal'
 import ConfirmDelete from '../finanzas/ConfirmDelete'
+import { avisosCarnet, estadoCarnet, sinCarnet } from '../../lib/carnet'
+import { legajoNuevoDisponible } from '../../lib/carnetApi'
+
+const COLOR_CARNET = { vencido: '#F2708C', por_vencer: '#E8A23F' }
 
 // Legajo del equipo (antes vivía en Finanzas → Sueldos). Acá queda SOLO la
 // ficha de cada empleado: alta, edición y baja. Los pagos de sueldos van por
@@ -13,6 +17,15 @@ export default function EmpleadosSection() {
   const { empleados, loading, error, crearEmpleado, actualizarEmpleado, eliminarEmpleado } = useEmpleados()
   const [empModal, setEmpModal] = useState(null)  // null | 'nuevo' | empleado
   const [delEmp, setDelEmp]     = useState(null)
+  // Ficha nueva (SQL 63): fecha de nacimiento, domicilio y carnet de manipulación.
+  const [legajoNuevo, setLegajoNuevo] = useState(false)
+  useEffect(() => {
+    let vivo = true
+    legajoNuevoDisponible().then(ok => { if (vivo) setLegajoNuevo(ok) }).catch(() => {})
+    return () => { vivo = false }
+  }, [])
+  const avisos = legajoNuevo ? avisosCarnet(empleados) : []
+  const faltan = legajoNuevo ? sinCarnet(empleados) : 0
 
   const DIAS_SEMANA = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
   const descPago = (emp) => {
@@ -50,6 +63,33 @@ export default function EmpleadosSection() {
         </div>
       )}
 
+      {/* Carnets de manipulación vencidos o por vencer (un mes antes) */}
+      {!loading && avisos.length > 0 && (
+        <div className="rounded-xl px-4 py-3 space-y-2" data-avisos-carnet
+          style={{ background: 'rgba(232,162,63,0.08)', border: '1px solid rgba(232,162,63,0.25)' }}>
+          <p className="flex items-center gap-1.5 text-sm font-semibold" style={{ color: '#E8A23F' }}>
+            <BadgeCheck size={14} /> Carnet de manipulación de alimentos · {avisos.length} para renovar
+          </p>
+          {avisos.map(a => (
+            <div key={a.empleado.id} className="flex items-center justify-between gap-3 text-xs" data-aviso-carnet>
+              <span className="min-w-0" style={{ color: 'var(--text-secondary)' }}>
+                <strong style={{ color: 'var(--text-primary)' }}>{a.empleado.nombre} {a.empleado.apellido || ''}</strong>
+                {' · '}<span style={{ color: COLOR_CARNET[a.estado] }}>{a.texto}</span>
+              </span>
+              <button onClick={() => setEmpModal(a.empleado)} className="flex-shrink-0 text-[11px] font-semibold underline"
+                style={{ color: 'var(--accent-lift)' }}>
+                Cargar la fecha nueva
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {!loading && legajoNuevo && faltan > 0 && (
+        <p className="text-[11px]" data-sin-carnet style={{ color: 'var(--text-xmuted)' }}>
+          {faltan === 1 ? '1 empleado activo no tiene' : `${faltan} empleados activos no tienen`} cargado el vencimiento del carnet de manipulación: se carga con el lápiz.
+        </p>
+      )}
+
       {loading ? (
         <div className="space-y-2.5">{[1, 2].map(i => <div key={i} className="skeleton h-16 rounded-xl" />)}</div>
       ) : empleados.length === 0 ? (
@@ -83,6 +123,16 @@ export default function EmpleadosSection() {
                     {emp.puesto && <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{emp.puesto}</span>}
                     {emp.sueldo_base > 0 && <span className="text-[11px]" style={{ color: 'var(--text-xmuted)' }}>· {emp.tipo_sueldo === 'hora' ? `${fmtMoney(emp.sueldo_base)}/h` : `base ${fmtMoney(emp.sueldo_base)}`}</span>}
                     {descPago(emp) && <span className="text-[11px]" style={{ color: 'var(--text-xmuted)' }}>· {descPago(emp)}</span>}
+                    {legajoNuevo && emp.activo && (() => {
+                      const e = estadoCarnet(emp.carnet_manipulacion_vence)
+                      if (e.estado !== 'vencido' && e.estado !== 'por_vencer') return null
+                      return (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-md font-semibold" data-chip-carnet={e.estado} title={e.texto}
+                          style={{ background: e.estado === 'vencido' ? 'rgba(242,112,140,0.12)' : 'rgba(232,162,63,0.14)', color: COLOR_CARNET[e.estado] }}>
+                          {e.corto}
+                        </span>
+                      )
+                    })()}
                   </div>
                 </div>
               </div>
@@ -103,7 +153,8 @@ export default function EmpleadosSection() {
       )}
 
       {empModal && (
-        <EmpleadoModal initial={empModal !== 'nuevo' ? empModal : null} onClose={() => setEmpModal(null)} onSave={handleSaveEmp} />
+        <EmpleadoModal initial={empModal !== 'nuevo' ? empModal : null} onClose={() => setEmpModal(null)} onSave={handleSaveEmp}
+          legajoNuevo={legajoNuevo} />
       )}
       {delEmp && (
         <ConfirmDelete titulo="Eliminar empleado"

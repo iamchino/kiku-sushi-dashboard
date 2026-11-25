@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, BadgeDollarSign, ListChecks, UserCog, Users, QrCode, AlertTriangle, ShieldCheck } from 'lucide-react'
 import { useHoras } from '../hooks/useHoras'
 import { useEmpleados } from '../hooks/useEmpleados'
@@ -9,6 +10,7 @@ import UsuariosSection from '../components/personal/UsuariosSection'
 import PuntosQRSection from '../components/personal/PuntosQRSection'
 import PermisosSection from '../components/personal/PermisosSection'
 import EmpleadosSection from '../components/personal/EmpleadosSection'
+import AvisoCarnets from '../components/inicio/AvisoCarnets'
 import { usePermisos } from '../context/usePermisos'
 
 const SECCIONES = [
@@ -27,7 +29,9 @@ const SECCIONES = [
 // Exclusivo del usuario de Finanzas (guard en App.jsx + RLS en la BD).
 export default function PersonalPage() {
   const [refDate, setRefDate] = useState(() => new Date())
-  const [seccion, setSeccion] = useState('liquidacion')
+  // ?seccion=empleados (el aviso de carnets de Inicio lleva directo a la ficha).
+  const [params] = useSearchParams()
+  const [seccion, setSeccion] = useState(() => (SECCIONES.some(x => x.id === params.get('seccion')) ? params.get('seccion') : 'liquidacion'))
 
   const horas = useHoras(refDate)
   const { empleados } = useEmpleados()
@@ -48,6 +52,9 @@ export default function PersonalPage() {
           </p>
         </div>
       </div>
+
+      {/* Carnets de manipulación por vencer (la pestaña Empleados tiene el detalle) */}
+      {seccion !== 'empleados' && <AvisoCarnets onVer={() => setSeccion('empleados')} />}
 
       {/* Sub-tabs */}
       <section className="flex flex-wrap gap-2">
