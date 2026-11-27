@@ -65,28 +65,37 @@ export function useOpcionesVinculo(activo = true) {
 }
 
 // Vínculos guardados de un producto.
+//
+// `cargadoPara` = id del producto cuyos vínculos se leyeron BIEN (null mientras
+// carga o si la lectura falló). El que guarda tiene que mirarlo: mandar a
+// guardar la lista vacía de "todavía no cargó" o de "falló la lectura" le
+// borraría al producto lo que descuenta, sin avisar.
 export function useVinculosDeProducto(menuItemId) {
   const [vinculos, setVinculos] = useState([])
   const [loading, setLoading] = useState(false)
+  const [cargadoPara, setCargadoPara] = useState(null)
+  const [error, setError] = useState(null)
 
   const fetchVinculos = useCallback(async () => {
     setVinculos([])   // que no queden los del producto anterior mientras carga
+    setCargadoPara(null)
+    setError(null)
     if (!menuItemId) return
     setLoading(true)
-    const { data, error } = await supabase
+    const { data, error: err } = await supabase
       .from('menu_item_stock_vinculos')
       .select('id, menu_item_id, variante_id, receta_id, stock_id, cantidad, orden')
       .eq('menu_item_id', menuItemId)
       .order('orden')
-    // Si la tabla todavía no existe (SQL 48 sin correr) se muestra vacío y
-    // el guardado avisa con el error real.
-    setVinculos(error ? [] : (data || []))
+    setVinculos(err ? [] : (data || []))
+    if (err) setError(err.message || 'No se pudo leer')
+    else setCargadoPara(menuItemId)
     setLoading(false)
   }, [menuItemId])
 
   useEffect(() => { fetchVinculos() }, [fetchVinculos])
 
-  return { vinculos, loading, refetch: fetchVinculos }
+  return { vinculos, loading, cargado: !!menuItemId && cargadoPara === menuItemId, error, refetch: fetchVinculos }
 }
 
 // Codificación del destino en el buscador.

@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import {
   Plus, RefreshCw, BookOpen, Search, Edit2, Trash2, Copy,
   AlertTriangle, ChevronDown, ChevronUp, Package, ChefHat, Wine
@@ -9,6 +9,8 @@ import { useCombos } from '../hooks/useCombos'
 import RecetaModal from '../components/recetas/RecetaModal'
 import ComboModal from '../components/recetas/ComboModal'
 import { tipoReceta, stockDeReceta, esReventa, unidadRindeCorta, TIPOS_RECETA } from '../lib/stockNiveles'
+import { productosQueUsanReceta } from '../lib/controlDescuentoApi'
+import { etiquetaTipo } from '../lib/controlDescuento'
 
 // ── Badge de margen ─────────────────────────────────────────────────────────
 function MargenBadge({ margen }) {
@@ -143,7 +145,7 @@ function RecetaRow({ receta, recetas, stockItem, esFinal, onEdit, onDuplicate, o
               onMouseLeave={e => e.currentTarget.style.color = 'var(--text-xmuted)'}>
               <Copy size={13} />
             </button>
-            <button onClick={() => onDelete(receta, 'receta')}
+            <button onClick={() => onDelete(receta, 'receta')} data-borrar-receta={receta.nombre} aria-label={`Eliminar ${receta.nombre}`}
               title="Eliminar receta"
               aria-label={`Eliminar ${receta.nombre}`}
               className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors hover:bg-red-500/10"
@@ -510,6 +512,17 @@ export default function RecetasPage() {
     setDeleteTarget({ data: item, type })
   }
 
+  // Productos de la carta que descuentan stock por la receta que se quiere
+  // eliminar: al borrarla se les va el vínculo y dejan de descontar.
+  const [usanReceta, setUsanReceta] = useState([])
+  useEffect(() => {
+    setUsanReceta([])
+    if (deleteTarget?.type !== 'receta') return undefined
+    let vivo = true
+    productosQueUsanReceta(deleteTarget.data.id).then(lista => { if (vivo) setUsanReceta(lista) })
+    return () => { vivo = false }
+  }, [deleteTarget])
+
   const handleDelete = async () => {
     if (!deleteTarget) return
     setDeleting(true)
@@ -778,6 +791,14 @@ export default function RecetasPage() {
               <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
                 "<span style={{ color: 'var(--text-primary)' }}>{deleteTarget.data.nombre}</span>" se eliminará permanentemente.
               </p>
+              {usanReceta.length > 0 && (
+                <p className="text-xs text-left rounded-lg px-3 py-2" data-receta-en-uso
+                  style={{ background: 'rgba(232,162,63,0.10)', border: '1px solid rgba(232,162,63,0.30)', color: 'var(--warn)' }}>
+                  Ojo: {usanReceta.length === 1 ? 'un producto de la carta descuenta' : `${usanReceta.length} productos de la carta descuentan`} stock
+                  por esta receta ({usanReceta.map(x => `${x.nombre} · ${etiquetaTipo(x.tipo)}`).join(', ')}).
+                  Si la eliminás, {usanReceta.length === 1 ? 'deja' : 'dejan'} de descontar.
+                </p>
+              )}
             </div>
             <div className="flex gap-3">
               <button onClick={() => setDeleteTarget(null)}

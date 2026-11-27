@@ -1,13 +1,16 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import {
   Plus, RefreshCw, Package, AlertTriangle, CheckCircle2, Edit2, Trash2,
-  Search, Clock, ChevronDown, ChevronUp, ChefHat, Layers, ClipboardCheck, PackageSearch, FileSpreadsheet
+  Search, Clock, ChevronDown, ChevronUp, ChefHat, Layers, ClipboardCheck, PackageSearch, FileSpreadsheet, Unplug
 } from 'lucide-react'
 import { useStock, ESTADO_STOCK, ESTADO_CONFIG, costoReal, CATEGORIAS_STOCK, getTipoStock } from '../hooks/useStock'
 import { normalizeSearch } from '../utils/normalize'
 import MovimientoModal from '../components/stock/MovimientoModal'
 import ConteoModal from '../components/stock/ConteoModal'
 import FaltantesModal from '../components/stock/FaltantesModal'
+import ControlDescuentoModal from '../components/stock/ControlDescuentoModal'
+import { usosDeStock } from '../lib/controlDescuentoApi'
+import { etiquetaTipo } from '../lib/controlDescuento'
 import { TIPOS_STOCK } from '../lib/stockNiveles'
 import { exportarInventarioExcel } from '../lib/inventarioExcel'
 import { localDateISO } from '../lib/finanzas'
@@ -203,6 +206,8 @@ function ItemRow({ item, showCostColumns = true, updatePrecio, openEdit, setDele
             </button>
             <button
               onClick={() => setDeleteTarget(item)}
+              data-borrar-item={item.nombre}
+              aria-label={`Eliminar ${item.nombre}`}
               className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-red-500/10"
               style={{ color: 'var(--text-xmuted)' }}
               onMouseEnter={e => e.currentTarget.style.color = '#E34D6B'}
@@ -354,6 +359,10 @@ export default function StockPage() {
   // Tab activa: 'materia_prima' (default), 'produccion' (intermedia) o 'servicio'
   const [conteoOpen, setConteoOpen] = useState(false)
   const [faltantesOpen, setFaltantesOpen] = useState(false)
+  const [controlOpen, setControlOpen] = useState(false)
+  // Dónde se usa el ítem que se quiere borrar: null = revisando.
+  const [usosBorrar, setUsosBorrar] = useState(null)
+  const [errorBorrar, setErrorBorrar] = useState(null)
   const [tipoActivo, setTipoActivo] = useState('materia_prima')
 
   const {
@@ -477,13 +486,30 @@ export default function StockPage() {
       : createItem({ ...payload, stock_actual: parseFloat(form.stock_actual) || 0 })
   }
 
+  // Antes de confirmar el borrado se revisa quién usa el ítem: borrar uno que
+  // está en un producto de la carta o en una receta los deja sin descontar.
+  useEffect(() => {
+    if (!deleteTarget) return undefined
+    let vivo = true
+    setUsosBorrar(null); setErrorBorrar(null)
+    usosDeStock(deleteTarget.id)
+      .then(u => { if (vivo) setUsosBorrar(u) })
+      .catch(() => { if (vivo) setUsosBorrar({ disponible: false, productos: [], recetas: [], movimientos: 0 }) })
+    return () => { vivo = false }
+  }, [deleteTarget])
+
   const handleDelete = async () => {
     if (!deleteTarget) return
     setDeleting(true)
-    await deleteItem(deleteTarget.id)
-    setDeleteTarget(null)
+    const err = await deleteItem(deleteTarget.id)
     setDeleting(false)
+    if (err) {
+      setErrorBorrar(err.message || 'No se pudo eliminar.')
+      return
+    }
+    setDeleteTarget(null)
   }
+  const enUso = !!usosBorrar && (usosBorrar.productos.length > 0 || usosBorrar.recetas.length > 0)
 
   return (
     <div className="p-4 md:p-6 space-y-5 max-w-6xl mx-auto">
@@ -501,6 +527,16 @@ export default function StockPage() {
           >
             <PackageSearch size={15} />
             <span className="hidden sm:inline">Faltantes</span>
+          </button>
+          <button
+            onClick={() => setControlOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-semibold"
+            style={{ border: '1px solid var(--border)', color: 'var(--text-secondary)' }}
+            title="Qué se vendió y si bajó el stock; conectar lo que falta"
+            data-control-descuento-abrir
+          >
+            <Unplug size={15} />
+            <span className="hidden sm:inline">Descuento</span>
           </button>
           <button
             onClick={exportarExcel}
@@ -735,26 +771,61 @@ export default function StockPage() {
       />
 
       <FaltantesModal open={faltantesOpen} onClose={() => setFaltantesOpen(false)} />
+      <ControlDescuentoModal open={controlOpen} onClose={() => setControlOpen(false)} />
 
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" data-borrar-stock>
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setDeleteTarget(null)} />
           <div className="relative w-full max-w-sm rounded-2xl p-6 space-y-4" style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', boxShadow: '0 32px 64px rgba(0,0,0,0.3)' }}>
             <div className="text-center space-y-2">
               <div className="w-10 h-10 rounded-xl flex items-center justify-center mx-auto" style={{ background: 'rgba(227,77,107,0.1)' }}>
                 <Trash2 size={18} style={{ color: '#E34D6B' }} />
               </div>
-              <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>Eliminar item de stock?</p>
-              <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
-                "<span style={{ color: 'var(--text-primary)' }}>{deleteTarget.nombre}</span>" y su historial se eliminaran.
-              </p>
+              {usosBorrar === null ? (
+                <p className="text-sm" style={{ color: 'var(--text-muted)' }}>Revisando dónde se usa…</p>
+              ) : enUso ? (
+                <div className="space-y-2 text-left" data-borrar-en-uso>
+                  <p className="font-semibold text-center" style={{ color: 'var(--text-primary)' }}>No se puede eliminar</p>
+                  <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+                    "<span style={{ color: 'var(--text-primary)' }}>{deleteTarget.nombre}</span>" está en uso. Si se elimina, lo que lo usa deja de descontar stock.
+                  </p>
+                  {usosBorrar.productos.length > 0 && (
+                    <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      <b>Productos de la carta que lo descuentan:</b>{' '}
+                      {usosBorrar.productos.map(x => `${x.nombre} (${etiquetaTipo(x.tipo)})`).join(', ')}
+                    </p>
+                  )}
+                  {usosBorrar.recetas.length > 0 && (
+                    <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      <b>Recetas que lo llevan:</b> {usosBorrar.recetas.map(x => x.nombre).join(', ')}
+                    </p>
+                  )}
+                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Primero sacalo de ahí o cambialo por otro ítem. Si ya no se compra, se puede dejar en cero.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>Eliminar item de stock?</p>
+                  <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+                    "<span style={{ color: 'var(--text-primary)' }}>{deleteTarget.nombre}</span>" y su historial
+                    {usosBorrar.movimientos > 0 ? ` (${usosBorrar.movimientos} movimiento${usosBorrar.movimientos === 1 ? '' : 's'})` : ''} se eliminarán.
+                    {usosBorrar.disponible && ' No lo usa ningún producto de la carta ni ninguna receta.'}
+                  </p>
+                </>
+              )}
+              {errorBorrar && <p className="text-xs" style={{ color: 'var(--bad)' }} data-borrar-error>{errorBorrar}</p>}
             </div>
-            <div className="flex gap-3">
-              <button onClick={() => setDeleteTarget(null)} className="flex-1 py-2.5 rounded-xl text-sm font-medium" style={{ color: 'var(--text-muted)', border: '1px solid var(--border)' }}>Cancelar</button>
-              <button onClick={handleDelete} disabled={deleting} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white disabled:opacity-60" style={{ background: 'linear-gradient(135deg, #E34D6B, #A82C42)' }}>
-                {deleting ? 'Eliminando...' : 'Eliminar'}
-              </button>
-            </div>
+            {enUso ? (
+              <button onClick={() => setDeleteTarget(null)} className="w-full py-2.5 rounded-xl text-sm font-medium" style={{ color: 'var(--text-secondary)', border: '1px solid var(--border)' }}>Entendido</button>
+            ) : (
+              <div className="flex gap-3">
+                <button onClick={() => setDeleteTarget(null)} className="flex-1 py-2.5 rounded-xl text-sm font-medium" style={{ color: 'var(--text-muted)', border: '1px solid var(--border)' }}>Cancelar</button>
+                <button onClick={handleDelete} disabled={deleting || usosBorrar === null} data-borrar-confirmar className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white disabled:opacity-60" style={{ background: 'linear-gradient(135deg, #E34D6B, #A82C42)' }}>
+                  {deleting ? 'Eliminando...' : 'Eliminar'}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

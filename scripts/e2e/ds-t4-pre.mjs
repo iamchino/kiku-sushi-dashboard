@@ -1,0 +1,67 @@
+// El dashboard nuevo sobre una base SIN el SQL 64: el control avisa que falta
+// el SQL y todo lo demás sigue andando (Inventario, guardar «Stock que
+// descuenta» desde Menú por el camino de antes, Recetas, Caja).
+import { abrir, BASE, sql as sqlBase, check, resumen } from './lib.mjs'
+const DB = process.env.DB || 'kkpreds'
+const sql = (q) => sqlBase(q, DB)
+const ROLL = 'a6000000-0000-0000-0000-000000000007'
+check('la base no tiene el SQL 64', sql("select to_regprocedure('public.stock_control_descuento(date,date)') is null and to_regprocedure('public.menu_item_guardar_vinculos(uuid,jsonb)') is null and to_regprocedure('public.stock_usos(uuid)') is null") === 't')
+
+const { browser, page, errores } = await abrir('admin', { viewport: { width: 1440, height: 1100 } })
+console.log('— Inventario')
+await page.goto(BASE + '/stock', { waitUntil: 'networkidle' })
+await page.locator('[data-control-descuento-abrir]').click()
+const modal = page.locator('[data-control-descuento]')
+await modal.locator('[data-cd-falta-sql]').waitFor({ timeout: 15000 })
+check('el control avisa que falta el SQL 64', (await modal.locator('[data-cd-falta-sql]').innerText()).includes('falta correr el SQL 64'))
+check('y no muestra nada a medias', await modal.locator('[data-cd-kpi], [data-cd-tab]').count() === 0)
+await modal.getByRole('button', { name: 'Cerrar' }).click()
+const dlg = page.locator('[data-borrar-stock]')
+await page.locator('[data-borrar-item="Servilletas"]').click()
+await dlg.locator('[data-borrar-confirmar]:not([disabled])').waitFor({ timeout: 15000 })
+const txt = (await dlg.innerText()).replace(/\s+/g, ' ')
+check('borrar un ítem pregunta como antes (sin afirmar que nadie lo usa)', txt.includes('Eliminar item de stock?') && txt.includes('y su historial se eliminarán.') && !txt.includes('No lo usa'), txt)
+await dlg.locator('[data-borrar-confirmar]').click()
+await dlg.waitFor({ state: 'detached', timeout: 15000 })
+check('y lo borra', sql("select count(*) from stock where nombre = 'Servilletas'") === '0')
+
+console.log('— Menú')
+await page.goto(BASE + '/menu', { waitUntil: 'networkidle' })
+await page.locator('[data-editar-producto="Roll salmón"]').click()
+await page.getByText('Al vender 1 baja', { exact: false }).waitFor({ timeout: 15000 })
+await page.locator('input[name="precio"]').fill('9500')
+await page.getByRole('button', { name: 'Guardar cambios' }).click()
+await page.locator('input[name="precio"]').waitFor({ state: 'detached', timeout: 15000 })
+check('guardar un producto conserva lo que descuenta', sql(`select precio from menu_items where id = '${ROLL}'`) === '9500'
+  && sql(`select count(*) || '|' || max(receta_id::text) from menu_item_stock_vinculos where menu_item_id = '${ROLL}'`) === '1|d6000000-0000-0000-0000-000000000001')
+await page.locator('[data-editar-producto="Agua c/gas"]').click()
+await page.locator('xpath=//label[normalize-space()="Stock que descuenta"]/following-sibling::button').click()
+await page.getByText('Elegí receta, producción intermedia o ítem de inventario…').click()
+await page.getByPlaceholder('Escribí para buscar…').fill('agua con')
+await page.locator('[role="listbox"]').getByText('AGUA CON GAS', { exact: true }).click()
+await page.getByRole('button', { name: 'Guardar cambios' }).click()
+await page.locator('input[name="precio"]').waitFor({ state: 'detached', timeout: 15000 })
+check('y cargarle uno nuevo también', sql("select count(*) || '|' || max(stock_id::text) from menu_item_stock_vinculos where menu_item_id = 'a6000000-0000-0000-0000-000000000001'") === '1|c6000000-0000-0000-0000-000000000001')
+
+console.log('— Recetas y Caja')
+await page.goto(BASE + '/recetas', { waitUntil: 'networkidle' })
+await page.locator('[data-borrar-receta="Roll salmón"]').click()
+await page.locator('[data-receta-en-uso]').waitFor({ timeout: 15000 })
+check('Recetas avisa igual (no depende del SQL)', (await page.locator('[data-receta-en-uso]').innerText()).includes('Roll salmón · Carta'))
+await page.getByRole('button', { name: 'Cancelar' }).click()
+const PED = '16000000-0000-0000-0000-000000000001'
+const ids = () => sql(`select string_agg(id::text, ',' order by id) from pedido_items where pedido_id = '${PED}'`)
+const antes = ids()
+await page.goto(BASE + '/caja', { waitUntil: 'networkidle' })
+await page.locator('xpath=//span[normalize-space()="Mesa 5"]/ancestor::*[.//button[normalize-space()="Editar"]][1]//button[normalize-space()="Editar"]').click()
+const form = page.locator('form').filter({ hasText: 'Editar pedido' })
+await form.waitFor({ timeout: 15000 })
+await page.waitForTimeout(600)
+await form.locator('input[max="100"]').fill('10')
+await form.getByRole('button', { name: 'Guardar', exact: true }).click()
+await form.waitFor({ state: 'detached', timeout: 15000 })
+check('Caja: editar sin tocar los renglones no los recrea', ids() === antes && sql(`select descuento_porcentaje::int from pedidos where id = '${PED}'`) === '10')
+
+check('sin errores de consola', errores.length === 0, errores.join(' | '))
+await browser.close()
+process.exit(resumen() ? 1 : 0)

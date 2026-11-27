@@ -25,7 +25,11 @@ export default function ProductModal({ open, onClose, item, tipo, categories, on
   const [variantes, setVariantes] = useState([])
   // Stock que descuenta: [{ id?, destino: 'receta:<id>'|'stock:<id>', cantidad, varianteIdx }]
   const [vinculos, setVinculos] = useState([])
-  const { vinculos: vinculosGuardados } = useVinculosDeProducto(open ? item?.id : null)
+  const { vinculos: vinculosGuardados, cargado: vinculosCargados, error: vinculosError } = useVinculosDeProducto(open ? item?.id : null)
+  // En un producto nuevo no hay nada que leer. En uno existente, hasta que
+  // sus vínculos no se leyeron bien NO se mandan a guardar: se pisarían con
+  // la lista vacía y el producto dejaría de descontar stock sin avisar.
+  const vinculosListos = !item?.id || vinculosCargados
   const [imageFile, setImageFile] = useState(null)
   const [imagePreview, setImagePreview] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -173,8 +177,8 @@ export default function ProductModal({ open, onClose, item, tipo, categories, on
     const payload = {
       ...form,
       variantes: validVariantes.length > 0 ? validVariantes : [],
-      vinculos: vinculosPayload,
     }
+    if (vinculosListos) payload.vinculos = vinculosPayload
     const err = await onSave(payload, imageFile)
     setSaving(false)
     if (err) {
@@ -357,12 +361,25 @@ export default function ProductModal({ open, onClose, item, tipo, categories, on
               </div>
 
               {/* ── STOCK QUE DESCUENTA ── */}
-              <VinculosStockSection
-                open={open}
-                vinculos={vinculos}
-                onChange={setVinculos}
-                variantes={variantes}
-              />
+              {vinculosListos ? (
+                <VinculosStockSection
+                  open={open}
+                  vinculos={vinculos}
+                  onChange={setVinculos}
+                  variantes={variantes}
+                />
+              ) : (
+                <div className="space-y-1" data-vinculos-sin-cargar>
+                  <label className="block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Stock que descuenta
+                  </label>
+                  <p className="text-[11px] px-1" style={{ color: vinculosError ? '#F2708C' : 'var(--text-xmuted)' }}>
+                    {vinculosError
+                      ? 'No pude leer qué descuenta este producto. Podés guardar el resto: lo que descuenta queda como estaba. Para cambiarlo, cerrá y volvé a abrir.'
+                      : 'Cargando qué descuenta…'}
+                  </p>
+                </div>
+              )}
 
               {/* Etiqueta + Orden en row */}
               <div className="grid grid-cols-2 gap-3">

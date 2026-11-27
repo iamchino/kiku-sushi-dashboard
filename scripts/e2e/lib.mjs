@@ -8,6 +8,8 @@ export const USERS = {
   mozo:     { id: '00000000-0000-0000-0000-0000000000b1', email: 'mozo@kiku.test', role: 'mozo' },
   // Rol creado desde Permisos (seed-cashflow.sql): ve Finanzas, no edita.
   administracion: { id: '00000000-0000-0000-0000-0000000000d1', email: 'administracion@kiku.test', role: 'administracion' },
+  // Rol del sistema: edita Recetas y ve Inventario, no edita Menú.
+  cocina:   { id: '00000000-0000-0000-0000-0000000000c1', email: 'cocina@kiku.test', role: 'cocina' },
 }
 export function sesion(u) {
   const exp = Math.floor(Date.now() / 1000) + 86400

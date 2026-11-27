@@ -3,14 +3,14 @@
 #   Clona la plantilla `kk`, siembra la matriz de permisos y, según el 2º
 #   argumento, aplica las migraciones opcionales (cuentas corrientes, cash
 #   flow, stock + compras, IVA de ventas, pedidos sin factura, canje y saldos
-#   de cuentas, gastos fijos, IVA de las compras, fichar sin QR, ficha del empleado con carnet). Sin "sin-datos" carga además seed-ui.sql (mesas,
+#   de cuentas, gastos fijos, IVA de las compras, fichar sin QR, ficha del empleado con carnet, control del descuento de stock). Sin "sin-datos" carga además seed-ui.sql (mesas,
 #   pedidos y turno para las pruebas de UI).
 set -e
 DB=$1; CON=$2
 M="$(cd "$(dirname "$0")/../../supabase/migrations" && pwd)"
 PG="psql -h /var/tmp/pgtest -p 5499 -U postgres"
 $PG -d postgres -q -c "drop database if exists $DB" -c "create database $DB template kk" 2>&1 | grep -v NOTICE || true
-for f in 20260803010000_permisos_seed 20260806000000_permisos_tablas 20260807000000_pagos_centralizados 20260808000000_caja_fuerte 20260811000000_dominios_y_negocio 20260812000000_cocina_sin_menu; do
+for f in 20260803010000_permisos_seed 20260806000000_permisos_tablas 20260807000000_pagos_centralizados 20260808000000_caja_fuerte 20260811000000_dominios_y_negocio 20260812000000_cocina_sin_menu 20261024000000_vinculos_stock_menu; do
   $PG -d $DB -q -f $M/$f.sql 2>&1 | grep -i "error" || true
 done
 # Volver a pasar pagos_centralizados (para sembrar permisos) recrea el
@@ -24,7 +24,7 @@ $PG -d $DB -q -c "do \$\$ begin
 end \$\$"
 # Migraciones opcionales: "si" = todas, "no" = ninguna, o una lista separada
 # por comas de palabras del nombre (p. ej. "cuentas_corrientes").
-OPCIONALES="20261112000000_cuentas_corrientes 20261113000000_cashflow_mensual 20261114000000_stock_compras 20261115000000_iva_ventas 20261116000000_pedidos_sin_factura 20261117000000_canje_y_saldos_cuentas 20261118000000_gastos_fijos 20261118010000_iva_compras 20261123000000_fichar_sin_qr 20261125000000_empleados_legajo_carnet"
+OPCIONALES="20261112000000_cuentas_corrientes 20261113000000_cashflow_mensual 20261114000000_stock_compras 20261115000000_iva_ventas 20261116000000_pedidos_sin_factura 20261117000000_canje_y_saldos_cuentas 20261118000000_gastos_fijos 20261118010000_iva_compras 20261123000000_fichar_sin_qr 20261125000000_empleados_legajo_carnet 20261127000000_stock_descuento_control"
 for m in $OPCIONALES; do
   aplicar=no
   if [ "$CON" = "si" ]; then aplicar=si; fi

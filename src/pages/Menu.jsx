@@ -515,6 +515,8 @@ export default function MenuPage() {
                         {/* Edit */}
                         <button
                           onClick={() => openEdit(item)}
+                          data-editar-producto={item.nombre}
+                          aria-label={`Editar ${item.nombre}`}
                           className="w-8 h-8 rounded-lg flex items-center justify-center transition-all"
                           style={{ color: 'var(--text-xmuted)' }}
                           onMouseEnter={e => { e.currentTarget.style.color = 'var(--text-secondary)'; e.currentTarget.style.background = 'var(--bg-hover)' }}

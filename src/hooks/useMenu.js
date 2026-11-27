@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { supabase } from '../lib/supabase'
+import { guardarVinculosDeProducto } from '../lib/controlDescuentoApi'
 import { parseCurrencyValue } from '../lib/orders'
 
 // Precio de un producto sin variantes, tal como se guarda en menu_items.precio.
@@ -11,37 +12,26 @@ function precioParaGuardar(valor) {
 
 // Vínculos de stock del producto (menu_item_stock_vinculos): se reemplazan
 // enteros. `vinculos` viene del modal con `variante_idx` (posición dentro de
-// las variantes guardadas) y acá se traduce al id real de la variante.
+// las variantes guardadas) y acá se traduce al id real de la variante. El
+// reemplazo es un solo paso en la base (SQL 64): si algo falla, el producto
+// queda con lo que tenía.
 async function guardarVinculos(menuItemId, vinculos, varianteIds) {
-  const { error: delError } = await supabase
-    .from('menu_item_stock_vinculos')
-    .delete()
-    .eq('menu_item_id', menuItemId)
-  // Sin vínculos para guardar y la tabla no existe (SQL 48 sin correr): no
-  // hay nada que perder, el producto ya se guardó.
-  if (delError && !(vinculos || []).length && /menu_item_stock_vinculos/i.test(delError.message || '')) return null
-  if (delError) return delError
-
   const filas = (vinculos || [])
-    .map((v, i) => {
+    .map(v => {
       const esDeVariante = v.variante_idx !== null && v.variante_idx !== undefined
       const variante_id = esDeVariante ? (varianteIds[v.variante_idx] || null) : null
       // un vínculo "para una variante" cuya variante no se pudo resolver se descarta
       if (esDeVariante && !variante_id) return null
       if (!v.receta_id && !v.stock_id) return null
       return {
-        menu_item_id: menuItemId,
         variante_id,
         receta_id: v.receta_id || null,
         stock_id: v.stock_id || null,
         cantidad: parseFloat(v.cantidad) || 1,
-        orden: i,
       }
     })
     .filter(Boolean)
-  if (filas.length === 0) return null
-  const { error } = await supabase.from('menu_item_stock_vinculos').insert(filas)
-  return error
+  return guardarVinculosDeProducto(menuItemId, filas)
 }
 
 export function useMenu(tipo) {

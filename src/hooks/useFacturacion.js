@@ -16,6 +16,7 @@ import {
 } from '../lib/fiscal'
 import { printComanda, printCustomerTicket, printFiscalTicket } from '../lib/printing'
 import { calculateOrderTotal, clampDiscount, parseCurrencyValue } from '../lib/orders'
+import { mismosRenglones } from '../lib/controlDescuento'
 import { MEDIO_CUENTA_CORRIENTE } from '../lib/cuentasCorrientes'
 import { validarCobroCuentaCorriente } from '../lib/cuentasCorrientesApi'
 
@@ -351,6 +352,19 @@ export function useFacturacion(options = {}) {
     }
 
     if (pedidoError) throw pedidoError
+
+    // Si los renglones no cambiaron (se editó el canal, la mesa, el descuento o
+    // las notas) no se tocan: borrarlos y volver a cargarlos pierde lo que
+    // cocina ya marcó y, en un pedido entregado, devuelve y vuelve a descontar
+    // el stock sin motivo.
+    const { data: actuales, error: leerError } = await supabase
+      .from('pedido_items')
+      .select('nombre, cantidad, precio_unitario, notas, menu_item_id, variante_id')
+      .eq('pedido_id', pedidoId)
+    if (!leerError && mismosRenglones(actuales, items)) {
+      await fetchData()
+      return { ...values, id: pedidoId, pedido_items: items, descuento_porcentaje: descuento, total }
+    }
 
     const { error: deleteError } = await supabase
       .from('pedido_items')
