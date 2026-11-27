@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react'
 import {
   Plus, RefreshCw, Package, AlertTriangle, CheckCircle2, Edit2, Trash2,
-  Search, Clock, ChevronDown, ChevronUp, ChefHat, Layers, ClipboardCheck, PackageSearch
+  Search, Clock, ChevronDown, ChevronUp, ChefHat, Layers, ClipboardCheck, PackageSearch, FileSpreadsheet
 } from 'lucide-react'
 import { useStock, ESTADO_STOCK, ESTADO_CONFIG, costoReal, CATEGORIAS_STOCK, getTipoStock } from '../hooks/useStock'
 import { normalizeSearch } from '../utils/normalize'
@@ -9,6 +9,8 @@ import MovimientoModal from '../components/stock/MovimientoModal'
 import ConteoModal from '../components/stock/ConteoModal'
 import FaltantesModal from '../components/stock/FaltantesModal'
 import { TIPOS_STOCK } from '../lib/stockNiveles'
+import { exportarInventarioExcel } from '../lib/inventarioExcel'
+import { localDateISO } from '../lib/finanzas'
 
 function PrecioCell({ item, onSave }) {
   const [editing, setEditing] = useState(false)
@@ -409,6 +411,35 @@ export default function StockPage() {
     filtered.filter(i => getTipoStock(i) === 'materia_prima'),
   [filtered])
 
+  // Excel de lo que está en pantalla: la pestaña, la categoría, el filtro de
+  // estado, el buscador y el orden (pedido de administración del 26/11).
+  const [exportando, setExportando] = useState(false)
+  const [errorExcel, setErrorExcel] = useState(null)
+  const listaVisible = tipoActivo === 'materia_prima' ? stockMateriaPrima
+    : tipoActivo === 'servicio' ? stockServicio : stockProduccion
+  const exportarExcel = async () => {
+    if (exportando || listaVisible.length === 0) return
+    setExportando(true); setErrorExcel(null)
+    try {
+      const estados = { criticos: 'solo críticos', bajos: 'solo stock bajo', ok: 'solo OK' }
+      await exportarInventarioExcel(listaVisible, {
+        vista: TIPOS_STOCK.find(t => t.id === tipoActivo)?.label || 'Inventario',
+        categoria: tipoActivo === 'materia_prima' && categoria !== 'todos'
+          ? CATEGORIAS_STOCK.find(c => c.id === categoria)?.label || categoria
+          : null,
+        filtros: [
+          estados[estadoFiltro] || null,
+          search.trim() ? `búsqueda «${search.trim()}»` : null,
+        ],
+        hoyISO: localDateISO(),
+      })
+    } catch (err) {
+      setErrorExcel(`No se pudo armar el Excel: ${err.message || err}`)
+    } finally {
+      setExportando(false)
+    }
+  }
+
   const openEdit = (item, movimiento = null) => {
     setModalEdit(item)
     setMovimientoInicial(movimiento)
@@ -470,6 +501,17 @@ export default function StockPage() {
           >
             <PackageSearch size={15} />
             <span className="hidden sm:inline">Faltantes</span>
+          </button>
+          <button
+            onClick={exportarExcel}
+            disabled={exportando || listaVisible.length === 0}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-semibold disabled:opacity-40"
+            style={{ border: '1px solid var(--border)', color: 'var(--text-secondary)' }}
+            title="Baja a Excel lo que está en pantalla, con columnas para anotar lo contado"
+            data-exportar-inventario
+          >
+            <FileSpreadsheet size={15} />
+            <span className="hidden sm:inline">{exportando ? 'Armando…' : 'Exportar Excel'}</span>
           </button>
           <button
             onClick={() => setConteoOpen(true)}
@@ -579,6 +621,11 @@ export default function StockPage() {
       {error && (
         <div className="px-4 py-3 rounded-xl text-sm" style={{ background: 'rgba(227,77,107,0.08)', border: '1px solid rgba(227,77,107,0.15)', color: '#E34D6B' }}>
           {error}
+        </div>
+      )}
+      {errorExcel && (
+        <div className="px-4 py-3 rounded-xl text-sm" style={{ background: 'rgba(227,77,107,0.08)', border: '1px solid rgba(227,77,107,0.15)', color: '#E34D6B' }}>
+          {errorExcel}
         </div>
       )}
 

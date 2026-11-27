@@ -72,6 +72,7 @@ echo "── navegador, con el SQL 56 aplicado"
 preparar kkst si;  correr kkst st-t1-boleta
 preparar kkst si;  correr kkst st-t2-inventario
 preparar kkst si;  correr kkst st-t3-roles
+preparar kkst si;  correr kkst st-t5-excel
 preparar kkst si
 ./stop-rest.sh; sleep 0.6; (nohup node minirest.mjs 54321 kkst > rest-kkst.log 2>&1 &); sleep 1.2
 DB=kkst node st-capturas.mjs shots >/dev/null 2>&1 && echo "  ✓ capturas (shots/stock-*.png)" || { echo "  ✗ capturas"; FALLAS=1; }
