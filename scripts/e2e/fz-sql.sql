@@ -116,8 +116,10 @@ select 'z7|' || estado || '|' || coalesce(pagado_desde, 'sin origen') from publi
 set role authenticated;
 select (public.registrar_pago(p_categoria => 'mercaderia', p_descripcion => 'Pescadería', p_monto => 120000.50,
   p_medio_pago => 'efectivo', p_fecha => :'hoy', p_origen => 'ninguno') ->> 'egreso_id') as eg8 \gset
-select 'z8 cash flow mercaderia|' || pagado || '|' || cantidad || '|pend ' || pendiente
-  from public.cashflow_mensual(:'hoy', :'hoy') where concepto = 'mercaderia' and mes is not null;
+-- Se suman este mes y el que viene: el pendiente vence unos días después de
+-- hoy y, corriendo la prueba a fin de mes, cae en el mes siguiente.
+select 'z8 cash flow mercaderia|' || sum(pagado) || '|' || sum(cantidad) || '|pend ' || sum(pendiente)
+  from public.cashflow_mensual(:'hoy', (:'hoy'::date + 31)::date) where concepto = 'mercaderia' and mes is not null;
 reset role;
 select 'z8 en la tabla|plata ' || coalesce(sum(monto) filter (where medio_pago <> 'canje'), 0) || '|canje ' || coalesce(sum(monto) filter (where medio_pago = 'canje'), 0)
   from public.egresos where estado = 'pagado' and categoria = 'mercaderia';

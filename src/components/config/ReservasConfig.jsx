@@ -4,6 +4,8 @@ import {
   Sun, Moon, Plus, X, UtensilsCrossed, Trash2, Truck, Timer,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
+import KikuLibreHorario from './KikuLibreHorario'
+import { leerLibreHorario, libreParaGuardar, turnosDeNoche, validarLibre } from '../../lib/kikuLibreHorario'
 
 /**
  * Configuración de los horarios de reserva de la web.
@@ -13,7 +15,8 @@ import { supabase } from '../../lib/supabase'
  *                      (mediodía / noche) y si ese día se toman pedidos
  *                      online (delivery / take away), que es independiente:
  *                      el lunes abre el salón pero no hay delivery.
- *   • reservas_config (fila única id=1): los turnos (slots) de cada franja.
+ *   • reservas_config (fila única id=1): los turnos (slots) de cada franja y,
+ *                      desde el SQL 65, los días y turnos del Kiku Libre.
  *
  * El form de reservas de la web lee exactamente esto. Un día sin franjas no
  * toma reservas; un turno que se saca de acá desaparece del form.
@@ -42,6 +45,8 @@ export default function ReservasConfig() {
   const [cfg, setCfg] = useState({ mediodia_slots: [], noche_slots: [], orden_llegada_slots: [], anticipacion_min_minutos: 0, anticipacion_max_dias: 30 })
   // Menús ofrecidos al reservar mediodía: [{id, nombre, precio, detalle[], activo}]
   const [menus, setMenus] = useState([])
+  // Kiku Libre: días, turnos y horario que muestra la web (kikuLibreHorario.js).
+  const [libre, setLibre] = useState(() => leerLibreHorario(null))
   const [saveState, setSaveState] = useState('idle')  // idle|saving|ok|error
   const [error, setError] = useState(null)
 
@@ -72,6 +77,7 @@ export default function ReservasConfig() {
         anticipacion_min_minutos: Number(c.data?.anticipacion_min_minutos ?? 0),
         anticipacion_max_dias: Number(c.data?.anticipacion_max_dias ?? 30),
       })
+      setLibre(leerLibreHorario(c.data, turnosDeNoche(c.data)))
       setMenus(Array.isArray(c.data?.menus_mediodia)
         ? c.data.menus_mediodia.map(m => ({
             id: m.id || crypto.randomUUID().slice(0, 8),
@@ -132,7 +138,12 @@ export default function ReservasConfig() {
     return out
   }, [dias, cfg])
 
+  const noche = useMemo(() => turnosDeNoche(cfg), [cfg])
+
   const guardar = async () => {
+    // El Kiku Libre solo se manda si la base tiene las columnas (SQL 65).
+    const errorLibre = libre.disponible ? validarLibre(libre, noche) : null
+    if (errorLibre) { setSaveState('error'); setError(errorLibre); return }
     setSaveState('saving'); setError(null)
     try {
       const upDias = supabase.from('reservas_dias').upsert(
@@ -147,6 +158,7 @@ export default function ReservasConfig() {
         anticipacion_min_minutos: Math.max(0, Math.min(1440, Math.round(Number(cfg.anticipacion_min_minutos) || 0))),
         anticipacion_max_dias: Math.max(1, Math.min(365, Math.round(Number(cfg.anticipacion_max_dias) || 30))),
         menus_mediodia: menusParaGuardar(),
+        ...(libre.disponible ? libreParaGuardar(libre, noche) : {}),
         updated_at: new Date().toISOString(),
       })
       const [rd, rc] = await Promise.all([upDias, upCfg])
@@ -255,6 +267,10 @@ export default function ReservasConfig() {
         placeholder="22:30"
         hint="Estos horarios se pueden reservar pero quedan como orden de llegada, sin mesa asignada."
       />
+
+      {/* Kiku Libre: días, turnos y horario de la web */}
+      <KikuLibreHorario estado={libre} onChange={setLibre} diasConfig={dias}
+        turnosNoche={noche} ordenLlegada={cfg.orden_llegada_slots} />
 
       {/* Anticipación */}
       <div className="rounded-xl p-4 space-y-3" style={card}>

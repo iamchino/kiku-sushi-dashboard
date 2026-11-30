@@ -27,6 +27,13 @@ const ident = (s) => {
   return `"${s}"`
 }
 
+// Un arreglo de JSON que va a una columna de tipo arreglo (text[], smallint[])
+// se manda como literal de arreglo de Postgres, como hace PostgREST. A una
+// columna json/jsonb sigue yendo como JSON.
+const literalArreglo = (arr) => `{${arr.map(e => (e === null || e === undefined
+  ? 'NULL' : `"${String(e).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`)).join(',')}}`
+const valor = (v, col, arreglos) => (Array.isArray(v) && arreglos.has(col) ? q(literalArreglo(v)) : q(v))
+
 function claimsDe(req) {
   const auth = req.headers.authorization || ''
   const tok = auth.replace(/^Bearer\s+/i, '')
@@ -181,6 +188,16 @@ function manejarRest(req, url, bodyTxt) {
 
   let sql
   const quiereFilas = /return=representation/.test(prefer) || params.has('select')
+  // Columnas de tipo arreglo y clave primaria de la tabla (para escribir).
+  let arreglos = new Set(), pk = []
+  if (req.method === 'POST' || req.method === 'PATCH') {
+    const meta = correr(`select coalesce((select string_agg(a.attname, ',') from pg_attribute a join pg_type t on t.oid = a.atttypid
+        where a.attrelid = 'public.${path}'::regclass and a.attnum > 0 and not a.attisdropped and t.typcategory = 'A'), '')
+      || '|' || coalesce((select string_agg(a.attname, ',') from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any(i.indkey)
+        where i.indrelid = 'public.${path}'::regclass and i.indisprimary), '')`, null)
+    const [a, k] = (meta.out || '|').split('|')
+    arreglos = new Set(a.split(',').filter(Boolean)); pk = k.split(',').filter(Boolean)
+  }
   if (req.method === 'GET' || req.method === 'HEAD') {
     const extra = (EMBEBIDOS[path]?.(params.get('select') || '') || [])
     // limit/offset (.range() de supabase-js) y, con MAX_ROWS=1000, el mismo
@@ -193,10 +210,22 @@ function manejarRest(req, url, bodyTxt) {
   } else if (req.method === 'POST') {
     const filas = Array.isArray(body) ? body : [body]
     const cols = [...new Set(filas.flatMap(f => Object.keys(f)))]
-    const values = filas.map(f => `(${cols.map(c => (c in f ? q(f[c]) : 'DEFAULT')).join(', ')})`).join(', ')
-    sql = `with ins as (insert into public.${tabla} (${cols.map(ident).join(', ')}) values ${values} returning *) select coalesce(json_agg(ins), '[]'::json) from ins`
+    const values = filas.map(f => `(${cols.map(c => (c in f ? valor(f[c], c, arreglos) : 'DEFAULT')).join(', ')})`).join(', ')
+    // upsert() de supabase-js: Prefer: resolution=merge-duplicates. La clave del
+    // conflicto es ?on_conflict= o, si no viene, la clave primaria.
+    let conflicto = ''
+    if (/resolution=merge-duplicates/.test(prefer)) {
+      const claves = (params.get('on_conflict') || '').split(',').map(x => x.trim()).filter(Boolean)
+      const sobre = claves.length ? claves : pk
+      const resto = cols.filter(c => !sobre.includes(c))
+      if (sobre.length) {
+        conflicto = ` on conflict (${sobre.map(ident).join(', ')}) do ${resto.length
+          ? 'update set ' + resto.map(c => `${ident(c)} = excluded.${ident(c)}`).join(', ') : 'nothing'}`
+      }
+    }
+    sql = `with ins as (insert into public.${tabla} (${cols.map(ident).join(', ')}) values ${values}${conflicto} returning *) select coalesce(json_agg(ins), '[]'::json) from ins`
   } else if (req.method === 'PATCH') {
-    const sets = Object.entries(body).map(([k, v]) => `${ident(k)} = ${q(v)}`).join(', ')
+    const sets = Object.entries(body).map(([k, v]) => `${ident(k)} = ${valor(v, k, arreglos)}`).join(', ')
     sql = `with upd as (update public.${tabla} set ${sets} ${filtros(params)} returning *) select coalesce(json_agg(upd), '[]'::json) from upd`
   } else if (req.method === 'DELETE') {
     sql = `with del as (delete from public.${tabla} ${filtros(params)} returning *) select coalesce(json_agg(del), '[]'::json) from del`

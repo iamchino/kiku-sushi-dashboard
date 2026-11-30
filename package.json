@@ -20,6 +20,7 @@
     "verificar:carnet": "node --import ./scripts/registrar-resolver.mjs scripts/verificar-carnet.mjs",
     "verificar:inventario": "node --import ./scripts/registrar-resolver.mjs scripts/verificar-inventario.mjs",
     "verificar:descuento": "node --import ./scripts/registrar-resolver.mjs scripts/verificar-control-descuento.mjs",
+    "verificar:kikulibre": "node --import ./scripts/registrar-resolver.mjs scripts/verificar-kiku-libre.mjs",
     "preview": "vite preview",
     "android:sync": "vite build && npx cap sync android",
     "android:open": "vite build && npx cap sync android && npx cap open android"
