@@ -131,5 +131,53 @@ update public.reservas_config set libre_dias = '{4}', libre_horario_texto = 'De 
 reset role;
 select 'l8 admin|' || libre_dias::text || '|' || libre_horario_texto from public.reservas_config where id = 1;
 
-\echo '== L9 el SQL se puede correr dos veces y no pisa lo cargado'
+\echo '== O1 Omakase recién corrido: igual que antes (viernes y sábado), en cualquier turno de noche'
+select 'o setup|' || omakase_dias::text || '|' || omakase_slots::text || '|[' || omakase_horario_texto || ']|' || public.kiku_omakase_turnos()::text from public.reservas_config;
+select pg_temp.anonimo();
+set role anon;
+select 'o1 sáb 20:00|' || pg_temp.web('omakase', 6, '20:00');
+select 'o1 mié 21:00|' || pg_temp.web('omakase', 3, '21:00');
+\echo '   el Omakase ya no se puede reservar al mediodía (el viernes abre al mediodía)'
+select 'o1 vie 12:30|' || pg_temp.web('omakase', 5, '12:30');
+select 'o1 carta vie 12:30|' || pg_temp.web('carta_abierta', 5, '12:30');
+reset role;
+
+\echo '== O2 se suma el jueves'
+select pg_temp.como('00000000-0000-0000-0000-0000000000a1','admin');
+set role authenticated;
+update public.reservas_config set omakase_dias = '{4,5,6}' where id = 1;
+reset role;
+select pg_temp.anonimo();
+set role anon;
+select 'o2 jue 21:00|' || pg_temp.web('omakase', 4, '21:00');
+select 'o2 mié 21:00|' || pg_temp.web('omakase', 3, '21:00');
+\echo '   el Kiku Libre sigue con lo suyo (quedó en jueves)'
+select 'o2 libre jue 20:30|' || pg_temp.web('kiku_libre', 4, '20:30');
+select 'o2 libre vie 20:30|' || pg_temp.web('kiku_libre', 5, '20:30');
+reset role;
+
+\echo '== O3 solo en un turno'
+update public.reservas_config set omakase_slots = '{21:00}', omakase_horario_texto = 'Único turno: 21:00 hs' where id = 1;
+select 'o3 turnos|' || public.kiku_omakase_turnos()::text;
+select pg_temp.anonimo();
+set role anon;
+select 'o3 vie 21:00|' || pg_temp.web('omakase', 5, '21:00');
+select 'o3 vie 20:00|' || pg_temp.web('omakase', 5, '20:00');
+select 'o3 libre jue 20:00|' || pg_temp.web('kiku_libre', 4, '20:00');
+select 'o3 lee la web|' || omakase_dias::text || '|' || omakase_horario_texto from public.reservas_config where id = 1;
+\echo '   el cupo de la barra no cambió (6 por día; el viernes ya tiene 4)'
+reset role;
+select 'o3 ocupados vie|' || coalesce(sum(personas), 0) from public.reservas where tipo_experiencia = 'omakase' and fecha = pg_temp.prox(5) and estado not in ('cancelada', 'no_show');
+
+\echo '== O4 al menos un día, y días válidos (2 errores); la web no llama la función interna (1 error)'
+update public.reservas_config set omakase_dias = '{}' where id = 1;
+update public.reservas_config set omakase_dias = '{5,8}' where id = 1;
+select 'o4|' || omakase_dias::text from public.reservas_config where id = 1;
+select pg_temp.anonimo();
+set role anon;
+select public.kiku_omakase_turnos();
+reset role;
+
+\echo '== L9 los dos SQL se pueden correr dos veces y no pisan lo cargado'
 \i ../../supabase/migrations/20261130000000_kiku_libre_horario.sql
+\i ../../supabase/migrations/20261130010000_omakase_horario.sql
