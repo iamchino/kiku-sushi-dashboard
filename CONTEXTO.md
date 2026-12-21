@@ -42,6 +42,16 @@ El circuito real:
    actualiza en su clon y los manda en el mismo parche. No editarlos a mano en
    la carpeta sin commitear después (`kiku-sync push`).
 
+**Desde el 21/12 la sesión puede arrancar sin computadora vinculada** (no hay
+herramientas `device_*`): en ese caso el parche y el SQL van solo por el chat
+(SendUserFile desde `/mnt/user-data/outputs/`) y Manu los baja de ahí. El
+entorno también puede venir vacío: volver a clonar los dos repos, `npm ci`,
+`scripts/e2e/crear-base.sh` (Postgres 16 está en `/usr/lib/postgresql/16/bin`)
+y `pip install pglast --break-system-packages`. Para transcribir los audios de
+WhatsApp: huggingface.co está bloqueado; sirve `sherpa-onnx` (pip) con el
+modelo Whisper small de sus releases de GitHub, partiendo el audio en ventanas
+de menos de 30 s.
+
 Reglas que evitan los problemas que ya pasaron:
 
 - **Antes de generar un parche, `git fetch origin` y rebasar sobre `origin/master`.**
@@ -83,10 +93,10 @@ Todo esto corre en el sandbox, en el repo clonado:
 - **Pruebas de punta a punta (desde 12/11): `scripts/e2e/`.** Postgres local +
   `minirest.mjs` (mini PostgREST sobre ese Postgres, con RLS y triggers reales)
   + Playwright sobre el dashboard compilado. `scripts/e2e/correr-cuentas-corrientes.sh`,
-  `scripts/e2e/correr-cashflow.sh`, `scripts/e2e/correr-stock-compras.sh`, `scripts/e2e/correr-iva.sh`, `scripts/e2e/correr-administracion.sh`, `scripts/e2e/correr-finanzas.sh`, `scripts/e2e/correr-gastos-fijos.sh`, `scripts/e2e/correr-tarjeta.sh`, `scripts/e2e/correr-iva-compras.sh`, `scripts/e2e/correr-fichaje.sh` y `scripts/e2e/correr-legajo.sh`, `scripts/e2e/correr-descuento-stock.sh`, `scripts/e2e/correr-kiku-libre.sh` corren cada batería (**de a una y en primer plano**: comparten puertos y los `stop-*.sh` de una matan a la otra); `scripts/e2e/README.md`
+  `scripts/e2e/correr-cashflow.sh`, `scripts/e2e/correr-stock-compras.sh`, `scripts/e2e/correr-iva.sh`, `scripts/e2e/correr-administracion.sh`, `scripts/e2e/correr-finanzas.sh`, `scripts/e2e/correr-gastos-fijos.sh`, `scripts/e2e/correr-tarjeta.sh`, `scripts/e2e/correr-iva-compras.sh`, `scripts/e2e/correr-fichaje.sh` y `scripts/e2e/correr-legajo.sh`, `scripts/e2e/correr-descuento-stock.sh`, `scripts/e2e/correr-kiku-libre.sh`, `scripts/e2e/correr-asignar-pagos.sh` corren cada batería (**de a una y en primer plano**: comparten puertos y los `stop-*.sh` de una matan a la otra); `scripts/e2e/README.md`
   explica cómo reusarlo para otra pantalla.
   Usarlo para cualquier cambio que toque cobro, caja, pagos, stock o permisos.
-- Web: `npm ci` (el clon viene sin `node_modules`) + `npm run build` + `npx vitest run` (70 tests) + `npx tsc --noEmit -p tsconfig.app.json`. Para verla andar de punta a punta contra la base de pruebas: compilarla con `VITE_SUPABASE_URL=http://127.0.0.1:54321 VITE_SUPABASE_ANON_KEY=eyJx.eyJ9.x`, servir ese `dist` con `scripts/e2e/serve.mjs <dist> 4181` y levantar `minirest.mjs 54321 <db>`: sin token, minirest corre como `anon`, igual que la web (así se probaron el Kiku Libre y el Omakase el 30/11, reservando desde el formulario).
+- Web: `npm ci` (el clon viene sin `node_modules`) + `npm run build` + `npx vitest run` (83 tests) + `npx tsc --noEmit -p tsconfig.app.json`. Para verla andar de punta a punta contra la base de pruebas: compilarla con `VITE_SUPABASE_URL=http://127.0.0.1:54321 VITE_SUPABASE_ANON_KEY=eyJx.eyJ9.x`, servir ese `dist` con `scripts/e2e/serve.mjs <dist> 4181` y levantar `minirest.mjs 54321 <db>`: sin token, minirest corre como `anon`, igual que la web (así se probaron el Kiku Libre y el Omakase el 30/11, reservando desde el formulario).
 - **SQL: `pglast` para sintaxis y `pgserver` (pip) para correrlo contra un
   Postgres real.** Esto último no es opcional: en esta sesión encontró dos bugs
   que la sintaxis no ve (ver "Trampas").
@@ -146,6 +156,12 @@ Todo esto corre en el sandbox, en el repo clonado:
 
 El **historial de cierres NO depende de ningún permiso extra**: es trazabilidad
 del arqueo y se ve siempre.
+
+**Qué sigue pidiendo el rol `admin` a secas** (no la matriz): `reabrir_turno()`.
+`asignar_pagos_a_turno()` también lo pedía hasta el SQL 67 (21/12) y por eso
+Noe, que edita la Caja sin ser admin, no podía llevar al turno los cobros "sin
+turno". Al sumar una función de Caja: validar con
+`tiene_permiso('caja','editar') or is_finanzas_user()`, no con `is_admin()`.
 
 Config recomendada para el rol admin (el encargado):
 `permisos ✗ · finanzas ✗ · personal ✗ · caja_historico ✗ · caja_fuerte ✗ · caja_fuerte_agregar ✓`
@@ -234,6 +250,20 @@ Parche `facturar-error-visible.patch` (+ redeploy de `arca-comprobantes`).
 - Causa de que "no pase nada": el error de ARCA/Edge se mostraba en la página, DETRÁS del modal "Facturar pedido". Ahora FacturarModal recibe `errorExterno` (Caja.jsx y PedidoDetalleModal.jsx).
 - arca-comprobantes: el chequeo de `puede_cobrar()` (capa 1) usa el JWT del usuario con la service key como apikey (antes dependía de SUPABASE_ANON_KEY) y devuelve el motivo si la RPC falla.
 - Si después del parche sigue fallando, el cartel rojo dentro del modal dice la causa real.
+
+## Últimos cambios (2026-12-21) — Caja: «Asignar al turno» para quien edita la Caja + Especial Fiestas en la web
+Dos pedidos de Noe por audio. **SQL-CIERRES 67** (= migración 20261221000000) + parche `asignar-pagos-por-permiso.patch` (dashboard) + parche `web-especial-fiestas.patch` (web, sin SQL).
+- **El reclamo (19/12)**: la caja quedó cerrada toda la noche, los cobros quedaron "sin turno" y al apretar «Asignar todos al turno» el sistema contestaba "Solo un administrador puede asignar pagos a un turno de caja". No podía hacer el arqueo.
+- **Causa**: `asignar_pagos_a_turno()` es de junio, de antes de la matriz de permisos, y seguía preguntando `is_admin()` (rol exactamente `admin`). El resto de la Caja ya se rige por «Caja → editar»; la propia tabla `pagos` deja escribir con ese permiso. Quedaba esta función sola pidiendo otra cosa.
+- **SQL 67**: puede asignar quien tenga «Caja → editar» (o sea Finanzas), además del admin. Quien no es admin solo hace lo que hace la pantalla: pagos **sin turno** a un turno **abierto o reabierto** (no mueve un pago que ya tiene turno, no toca un turno cerrado; a un reabierto queda en la auditoría como siempre). El admin, igual que antes. Mensajes nuevos: "Tu usuario no puede editar la Caja… Personal → Permisos (Caja → editar)", "Ese turno ya está cerrado…". Revoca `anon`/`public`. **No modifica datos, solo reemplaza la función: se puede correr a cualquier hora.** Verificación: `t | f | <cobros sin turno de los últimos 7 días>`.
+- **Con el SQL alcanza**: Noe puede asignar apenas se corre, sin esperar al parche. El parche solo guarda el SQL en el repo, las pruebas y un detalle del dashboard: contra una base sin el 67, a quien edita la Caja le dice "Falta correr el SQL 67 en Supabase; hasta entonces lo puede hacer un usuario admin" en vez del cartel viejo.
+- **`minirest.mjs` aprendió a pasar arreglos a una función** (`uuid[]`, `text[]`): los convertía a JSON y Postgres contestaba "malformed array literal". Ninguna batería llamaba todavía a una función con un parámetro de arreglo; ahora mira los tipos de los parámetros y hace lo que hace PostgREST (los `jsonb` siguen yendo como JSON).
+- `crear-base.sh` ahora también levanta las migraciones de diciembre (`20261[012]*`).
+- Probado con `scripts/e2e/correr-asignar-pagos.sh`: `ap-sql.sql` (6 rechazos esperados: sin permiso ×2, anon, turno cerrado / inexistente / nulo; el SQL corre dos veces), `ap-t1-asignar` (16 chequeos: la encargada ve "3 pagos por $96.000 sin turno", asigna uno, asigna todos, el efectivo esperado pasa de $20.000 a $84.000; quien solo mira la Caja recibe la explicación; el admin como siempre) y `ap-t2-pre` (7 chequeos, base sin el 67). Las 14 baterías, lint 31 y build OK.
+- **Especial Fiestas en la web (audio del 21/12)**: Noe no podía subir dos placas ("Fiestas en casa": omakase de 60 y de 100 piezas, 30% OFF en preventa hasta el 23/12, retiro el 24 o el 31) y pidió que se vea "ni bien entra a la web" con un cartel de "Especial"; mandó además el video y el copy del 31 en el salón (sushi y vino libre, $70.000 por persona hasta el 28/12, después $80.000). Va **en el código de la web, no en el dashboard**, porque había que publicarlo en el día: `src/data/fiestas.ts` (textos, precios y fechas), `src/lib/fiestas.ts` (lógica, con tests), `src/components/kiku-v2/FiestasSection.tsx`, `src/pages/Fiestas.tsx`, `src/assets/fiestas/` (dos placas `.webp` y el video recomprimido a 3 MB). Qué se ve: barra fina «Especial Fiestas · … · Ver promos» debajo del header en toda la web, la sección «Fiestas con Kiku» justo después de la portada, la página `/fiestas` y «Fiestas» primero en el menú; cada tarjeta con su botón de WhatsApp y el mensaje ya escrito. **Se apaga solo**: los omakase el 24/12, el precio del 31 cambia el 29/12 y todo desaparece el 1/1 (hora de Argentina). No hay que acordarse de sacarlo; el código queda y se reusa cambiando el archivo de datos.
+- **De paso, en la web**: las barras de aviso (la de Fiestas y la del dashboard, `web_config.anuncio_*`) cuelgan del header fijo y tapaban el comienzo de las páginas internas. `NavbarV2` ahora mide cuánto ocupan, lo publica en `--kiku-barras` y agrega ese espacio en las páginas internas (en el home no: la portada va a pantalla completa).
+- **Pendiente de confirmar con Noe**: (1) el copy de las 100 piezas dice "retiro el 24" y la placa "el 24 o el 31": se puso lo de la placa; (2) el formulario de reservas de la web sigue tomando reservas comunes para el jueves 24 y el jueves 31 (carta, Kiku Libre): no hay forma de bloquear una fecha desde el dashboard; (3) si quieren que estas promos se carguen desde el dashboard («Promos»), es un trabajo aparte.
+- Web probada con 13 tests nuevos (83 en total), `tsc`, build y un recorrido en navegador sobre la web compilada: escritorio y celular, la barra en cada página, ampliar la placa, el video, los tres botones de WhatsApp y las fechas (21/12, 26/12, 29/12 y 1/1).
 
 ## Últimos cambios (2026-11-30) — Omakase: días, turnos y horario de la web desde el dashboard
 **SQL-CIERRES 66** (= migración 20261130010000, **va después del 65**) + parche `omakase-horario.patch` (dashboard) + parche `web-omakase-horario.patch` (web). Pedido de Manu, el mismo día que lo del Kiku Libre: "ya que está, hacé lo mismo con omakase". Estaba fijo igual: la página `/omakase` ("Viernes y sábado · Hasta 6 personas por reserva"), `FIJAS` del formulario de la web (días [5,6]) y `kiku_experiencia_en_dia` en la base.
@@ -737,6 +767,7 @@ es **32** (no 31).
 5. ~~Impresión (09/10)~~ HECHO y funcionando. Ver sección 09/10.
 
 ### ▶ PRÓXIMA SESIÓN — con qué seguir
+- **Asignar pagos + Especial Fiestas (21/12)**: correr el **SQL 67** (a cualquier hora; con eso solo Noe ya puede asignar; verificación `t | f | N`) → `scripts/kiku-sync.sh am ~/Downloads/asignar-pagos-por-permiso.patch` (dashboard) → `scripts/kiku-sync.sh am ~/Downloads/web-especial-fiestas.patch` (va solo a la web) y esperar a Vercel; mirar kikusushi.ar en el celular. Preguntar por lo pendiente de confirmar con Noe (retiro del 24, reservas del 24 y el 31). Si Noe se topa con "Solo un administrador puede reabrir turnos de caja": `reabrir_turno()` sigue siendo solo admin, a propósito; se cambia igual que esta si lo piden. Después del 1/1 la sección de Fiestas ya no se ve: no hace falta sacarla.
 - **Horario del Omakase (30/11)**: en este orden, **SQL 65** (si no se corrió) → **SQL 66**, de día, antes del servicio (verificación `3 | t | t | {5,6} | los turnos de noche`) → `scripts/kiku-sync.sh am ~/Downloads/omakase-horario.patch` (dashboard) → `scripts/kiku-sync.sh am ~/Downloads/web-omakase-horario.patch` (va solo al repo de la web) y esperar a que Vercel publique → recién ahí, Ajustes → Configuración → Reservas → «Omakase». Ojo: con el SQL 66 corrido el Omakase ya no se reserva por la web al mediodía. El mensaje para la dueña (WhatsApp) quedó en el chat del 30/11. La pestaña Reservas la ven solo admin y finanzas: si la dueña entra con otro rol, hay que habilitársela.
 - **Horario del Kiku Libre (30/11)**: ~~parches~~ en GitHub (dashboard 45ede98, web 46301a5). Falta confirmar el **SQL 65**. Antes decía: en este orden, **SQL 65** de día, antes del servicio (verificación `3 | t | t | {3,4} | los turnos de noche`) → `scripts/kiku-sync.sh am ~/Downloads/kiku-libre-horario.patch` (dashboard) → `scripts/kiku-sync.sh am ~/Downloads/web-kiku-libre-horario.patch` (el script lo manda solo al repo de la web porque el nombre dice "web") y esperar a que Vercel publique → recién ahí, Ajustes → Configuración → Reservas → «Kiku Libre». Ojo: con el SQL corrido, el Kiku Libre ya no se puede reservar por la web al mediodía (antes el formulario lo dejaba). Si quieren que el horario de la página se arme solo con los turnos, hay que preguntar hasta qué hora (el "23:40, cierra la barra" no sale de ningún turno).
 - **Descuento de stock (27/11)**: ~~parche~~ en GitHub (46a7e40). Falta confirmar el **SQL 64**. Antes decía: `scripts/kiku-sync.sh am ~/Downloads/control-descuento-stock.patch` + **SQL 64** de día, antes del servicio (crea disparadores en `pedido_items` y `stock`; verificación `4 | 3 | t | t`). Después, lo que de verdad arregla el reclamo es de carga: Inventario → «Descuento» → pestaña «Sin conectar», de arriba para abajo (las bebidas y los combinados primero), marcar «No lleva stock» en Cubierto y las promos, y después la pestaña «Inventario sin conectar» → Bebidas. Preguntarle a Manu cómo quedó el porcentaje. Pendientes que salieron: (1) **Sushi Vino Libre no descuenta** (va por rondas): se puede conectar el producto a una receta "consumo promedio por persona" que arme cocina, o descontar por plato pedido en las rondas si algún día se cargan; decidir con ellos. (2) Las copas de vino necesitan la fracción de botella (0,2 si salen 5 copas): cargarlo a mano con «Elegir…». (3) `updateReceta` en dos pasos (ver Trampas). (4) Si aparecen ítems de Inventario duplicados (el vino viejo conectado y el nuevo cargado por administración sin conectar), hacer una herramienta para unificarlos. (5) El control compara por el nombre exacto para el gemelo carta/delivery; si los nombres difieren ("Kiku 15" vs "Kiku 15 pzas") no lo propone y hay que elegirlo.

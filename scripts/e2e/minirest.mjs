@@ -168,7 +168,14 @@ function manejarRest(req, url, bodyTxt) {
 
   if (path.startsWith('rpc/')) {
     const fn = ident(path.slice(4))
-    const args = Object.entries(body || {}).map(([k, v]) => `${ident(k)} => ${q(v)}`).join(', ')
+    // Parámetros de tipo arreglo (uuid[], text[]…): PostgREST convierte el
+    // arreglo JSON en un arreglo de Postgres; los jsonb siguen yendo como JSON.
+    const arrMeta = correr(`select coalesce(string_agg(distinct n, ','), '') from pg_proc p
+        cross join lateral unnest(p.proargnames, coalesce(p.proallargtypes, p.proargtypes::oid[])) as a(n, t)
+        join pg_type ty on ty.oid = a.t
+       where p.proname = ${q(path.slice(4))} and p.pronamespace = 'public'::regnamespace and ty.typcategory = 'A'`, null)
+    const argsArreglo = new Set((arrMeta.out || '').split(',').filter(Boolean))
+    const args = Object.entries(body || {}).map(([k, v]) => `${ident(k)} => ${valor(v, k, argsArreglo)}`).join(', ')
     const meta = correr(`select coalesce(bool_or(proretset), false)::text || '|' || coalesce(max(prorettype::regtype::text), '') from pg_proc where proname = ${q(path.slice(4))} and pronamespace = 'public'::regnamespace`, null)
     const [retset, rettype] = (meta.out || '|').split('|')
     if (!rettype) return { status: 404, json: { code: 'PGRST202', message: `Could not find the function public.${path.slice(4)} in the schema cache` } }

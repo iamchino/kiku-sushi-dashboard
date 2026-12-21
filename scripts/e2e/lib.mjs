@@ -10,6 +10,10 @@ export const USERS = {
   administracion: { id: '00000000-0000-0000-0000-0000000000d1', email: 'administracion@kiku.test', role: 'administracion' },
   // Rol del sistema: edita Recetas y ve Inventario, no edita Menú.
   cocina:   { id: '00000000-0000-0000-0000-0000000000c1', email: 'cocina@kiku.test', role: 'cocina' },
+  // Rol creado desde Permisos (seed-asignar.sql): edita la Caja, no es admin. Como el de Noe.
+  encargada: { id: '00000000-0000-0000-0000-0000000000e2', email: 'encargada@kiku.test', role: 'encargada' },
+  // Otro rol de seed-asignar.sql: ve la Caja pero no la edita.
+  veedora:   { id: '00000000-0000-0000-0000-0000000000e3', email: 'veedora@kiku.test', role: 'veedora' },
 }
 export function sesion(u) {
   const exp = Math.floor(Date.now() / 1000) + 86400

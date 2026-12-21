@@ -709,9 +709,10 @@ export function useCajaArqueo({ dateFrom = null, dateTo = null } = {}) {
     const ids = (Array.isArray(pagoIds) ? pagoIds : [pagoIds]).filter(Boolean)
     if (ids.length === 0) throw new Error('No hay pagos para asignar.')
 
-    // 1) Vía preferida: RPC security definer. Valida admin y hace el update
-    //    server-side, evitando el desfase vista(sin RLS)/tabla(con RLS) que hacía
-    //    que un no-admin "asignara" sin que cambiara nada.
+    // 1) Vía preferida: RPC security definer. Valida el permiso (admin, o
+    //    «Caja → editar» desde el SQL 67) y hace el update server-side, evitando
+    //    el desfase vista(sin RLS)/tabla(con RLS) que hacía que alguien sin
+    //    permiso "asignara" sin que cambiara nada.
     const rpc = await supabase.rpc('asignar_pagos_a_turno', {
       p_turno_id: turnoActual.id,
       p_pago_ids: ids,
@@ -735,10 +736,16 @@ export function useCajaArqueo({ dateFrom = null, dateTo = null } = {}) {
         .select('id')
       if (updateError) throw updateError
       if (!data || data.length === 0) {
-        throw new Error('No se pudo asignar ningún pago. Verificá que tu usuario tenga permisos de administrador de caja.')
+        throw new Error('No se pudo asignar ningún pago. Verificá que tu usuario pueda editar la Caja (Personal → Permisos).')
       }
       await fetchData()
       return
+    }
+
+    // Base con la regla de antes del SQL 67: solo dejaba al rol admin, aunque
+    // el usuario tuviera «Caja → editar» (le pasó a Noe el 19/12).
+    if (/Solo un administrador puede asignar pagos/i.test(rpc.error.message || '')) {
+      throw new Error('La base todavía exige ser administrador para asignar pagos a un turno. Falta correr el SQL 67 en Supabase; hasta entonces lo puede hacer un usuario admin.')
     }
 
     throw rpc.error
