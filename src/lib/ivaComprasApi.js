@@ -56,14 +56,18 @@ export async function cargarResumenIvaCompras(desde, hasta) {
 
 /** Los pagos con IVA cargado cuya factura cae en el período (para la hoja "IVA compras"). */
 export async function cargarComprasConIva(desde, hasta) {
-  const armar = (conCuit) => supabase.from('egresos')
-    .select(`id, fecha, factura_fecha, descripcion, monto, iva_credito, iva_alicuota, estado, medio_pago, comprobante_nro, proveedor:proveedores(${conCuit ? 'razon_social, cuit_cuil' : 'razon_social'})`)
+  // `conParcial`: lo pagado en partes de cada factura (SQL 68), para que el
+  // total sea el de la factura y no lo que resta. Sin ese SQL la columna no
+  // existe y se lee como antes.
+  const armar = (conCuit, conParcial) => supabase.from('egresos')
+    .select(`id, fecha, factura_fecha, descripcion, monto, ${conParcial ? 'pagado_parcial, ' : ''}iva_credito, iva_alicuota, estado, medio_pago, comprobante_nro, proveedor:proveedores(${conCuit ? 'razon_social, cuit_cuil' : 'razon_social'})`)
     .not('iva_credito', 'is', null)
     .gte('factura_fecha', desde).lte('factura_fecha', hasta)
     .order('factura_fecha', { ascending: true })
     .limit(1000)
-  let { data, error } = await armar(true)
-  if (error && !faltaEsquema(error)) ({ data, error } = await armar(false))
+  let { data, error } = await armar(true, true)
+  if (error) ({ data, error } = await armar(true, false))
+  if (error && !faltaEsquema(error)) ({ data, error } = await armar(false, false))
   if (error) {
     if (faltaEsquema(error)) return null
     throw new Error(error.message)

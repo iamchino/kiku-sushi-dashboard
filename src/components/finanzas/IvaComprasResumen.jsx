@@ -4,6 +4,7 @@ import { cargarResumenIvaCompras } from '../../lib/ivaComprasApi'
 import { cargarResumenIva } from '../../lib/ivaVentasApi'
 import { ALICUOTAS_COMPRA, saldoIva } from '../../lib/ivaCompras'
 import { fmtPlata } from '../../lib/finanzas'
+import { useDonde } from '../../context/useDonde'
 
 // IVA de las compras (crédito fiscal, SQL 61): lo que suman los pagos que
 // tienen cargado el IVA de la factura del proveedor, por fecha de la factura.
@@ -25,6 +26,7 @@ function Dato({ icon: Icon, label, value, sub, color, attr }) {
 }
 
 export default function IvaComprasResumen({ desde, hasta, label }) {
+  const donde = useDonde()
   const [estado, setEstado] = useState({ clave: null, disponible: true, resumen: null, ivaVentas: null, error: null })
   const clave = `${desde}|${hasta}`
 
@@ -76,7 +78,7 @@ export default function IvaComprasResumen({ desde, hasta, label }) {
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">{[1, 2, 3].map(i => <div key={i} className="skeleton h-[72px] rounded-lg" />)}</div>
       ) : r.facturas === 0 ? (
         <p className="py-4 text-center text-xs" style={{ color: 'var(--text-xmuted)' }} data-iva-compras-vacio>
-          Sin facturas de proveedores con el IVA cargado en el período. Se carga en Caja → Pagos, al registrar o
+          Sin facturas de proveedores con el IVA cargado en el período. Se carga en {donde('pagos', 'Caja → Pagos')}, al registrar o
           corregir el pago: «Cargar el IVA de la factura».
         </p>
       ) : (

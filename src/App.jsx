@@ -26,6 +26,7 @@ import NotificacionesPage from './pages/Notificaciones'
 import ProveedoresPage from './pages/Proveedores'
 import FinanzasPage from './pages/Finanzas'
 import CuentasCorrientesPage from './pages/CuentasCorrientes'
+import PagosPage from './pages/Pagos'
 import PersonalPage from './pages/Personal'
 import FicharPage from './pages/Fichar'
 import MisHorasPage from './pages/MisHoras'
@@ -179,6 +180,7 @@ function AppRoutes() {
           <Route path="/proveedores" element={<ProveedoresPage />} />
           <Route path="/finanzas" element={<FinanzasPage />} />
           <Route path="/cuentas-corrientes" element={<CuentasCorrientesPage />} />
+          <Route path="/pagos" element={<PagosPage />} />
           <Route path="/personal" element={<PersonalPage />} />
           {/* Fichaje también disponible para otros roles vinculados a un empleado
               (p. ej. un mozo o cocina que ficha con su mismo login). */}

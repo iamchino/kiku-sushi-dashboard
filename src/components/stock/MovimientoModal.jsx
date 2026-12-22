@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { X, Loader2, Minus, RotateCcw, Truck } from 'lucide-react'
 import { CATEGORIAS_STOCK } from '../../hooks/useStock'
 import { TIPOS_STOCK, normTipoStock } from '../../lib/stockNiveles'
+import { useDonde } from '../../context/useDonde'
 
 const TIPOS = [
   { id: 'entrada', label: 'Entrada', icon: Truck, color: '#3FBF8A', desc: 'Suma stock a mano, sin boleta. Si hay boleta, cargala en Caja → Pagos con sus productos: entra sola al stock.' },
@@ -35,6 +36,7 @@ export default function MovimientoModal({
   onSaveItem,
   onSaveMovimiento,
 }) {
+  const donde = useDonde()
   const [form, setForm] = useState(emptyForm(defaultTipoStock))
   const [registrarMov, setRegistrarMov] = useState(false)
   const [tipoMov, setTipoMov] = useState('entrada')
@@ -217,7 +219,7 @@ export default function MovimientoModal({
               {registrarMov && (
                 <div className="space-y-3 pt-1">
                   <p className="text-[10px] text-center" style={{ color: 'var(--text-muted)' }}>
-                    {TIPOS.find(t => t.id === tipoMov)?.desc}
+                    {TIPOS.find(t => t.id === tipoMov)?.desc.replace('Caja → Pagos', donde('pagos', 'Caja → Pagos'))}
                   </p>
                   <div className="space-y-1.5">
                     <label style={labelStyle}>

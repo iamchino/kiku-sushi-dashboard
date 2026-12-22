@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Landmark, Plus, Loader2, ArrowUp, ArrowDown, Pencil, Check, X, Trash2, AlertTriangle } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
+import { useDonde } from '../../context/useDonde'
 
 // Cuentas desde las que el negocio hace transferencias (banco, Mercado Pago…).
 // Tabla cuentas_negocio. Se eligen al registrar un pago por transferencia y
@@ -22,6 +23,7 @@ const inputStyle = { background: 'var(--bg-input)', border: '1px solid var(--bor
 const btnStyle = { background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }
 
 export default function CuentasNegocioSection() {
+  const donde = useDonde()
   const [cuentas, setCuentas] = useState([])
   const [loading, setLoading] = useState(true)
   const [faltaMigracion, setFaltaMigracion] = useState(false)
@@ -123,7 +125,7 @@ export default function CuentasNegocioSection() {
           <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Cuentas del negocio</p>
           <p className="text-[11px] leading-relaxed mt-0.5" style={{ color: 'var(--text-xmuted)' }}>
             De estas cuentas salen las transferencias. Se eligen al registrar un pago por transferencia
-            (Caja → Pagos) y quedan guardadas en cada pago. La primera de la lista es la que se propone por defecto.
+            ({donde('pagos', 'Caja → Pagos')}) y quedan guardadas en cada pago. La primera de la lista es la que se propone por defecto.
           </p>
         </div>
       </div>

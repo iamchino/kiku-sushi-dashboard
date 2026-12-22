@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Clock, FileText } from 'lucide-react'
+import { Clock, FileText, HandCoins } from 'lucide-react'
 import { cargarPagosDeProveedor } from '../../lib/pagos'
 import { fmtFecha, fmtMoney, medioLabel, resumenPagosProveedor } from '../../lib/finanzas'
+import { marcaParcial } from '../../lib/pagoParcial'
+import { useDonde } from '../../context/useDonde'
 
 // Facturas y pagos de un proveedor: todo lo que se le cargó en Caja → Pagos,
 // con su número de comprobante, lo más nuevo primero. Es solo lectura: se
@@ -9,6 +11,7 @@ import { fmtFecha, fmtMoney, medioLabel, resumenPagosProveedor } from '../../lib
 const VISIBLES = 6
 
 export default function PagosDelProveedor({ proveedorId }) {
+  const donde = useDonde()
   const [estado, setEstado] = useState({ listo: false, error: false, pagos: [] })
   const [verTodos, setVerTodos] = useState(false)
 
@@ -49,7 +52,7 @@ export default function PagosDelProveedor({ proveedorId }) {
 
       {estado.pagos.length === 0 ? (
         <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-          Todavía no hay facturas ni pagos cargados a este proveedor. Se cargan en Caja y facturación → Pagos → Registrar pago, eligiéndolo en «Proveedor».
+          Todavía no hay facturas ni pagos cargados a este proveedor. Se cargan en {donde('pagos', 'Caja y facturación → Pagos')} → Registrar pago, eligiéndolo en «Proveedor».
         </p>
       ) : (
         <>
@@ -63,6 +66,12 @@ export default function PagosDelProveedor({ proveedorId }) {
                     {String(p.comprobante_nro || '').trim() ? `Comp. ${String(p.comprobante_nro).trim()}` : 'Sin N° de comprobante'}
                   </span>
                   {p.descripcion ? <span style={{ color: 'var(--text-muted)' }}> · {p.descripcion}</span> : null}
+                  {marcaParcial(p) && marcaParcial(p).tipo !== 'parcial' && (
+                    <span data-parcial-chip={marcaParcial(p).tipo} className="ml-1 inline-flex items-center gap-0.5 text-[10px] font-semibold"
+                      style={{ color: '#5FD3A3' }} title={marcaParcial(p).titulo}>
+                      <HandCoins size={9} /> {marcaParcial(p).texto}
+                    </span>
+                  )}
                 </span>
                 <span className="flex items-baseline gap-2 tabular-nums">
                   {p.estado === 'pendiente' ? (
@@ -85,7 +94,7 @@ export default function PagosDelProveedor({ proveedorId }) {
             </button>
           )}
           <p className="mt-1.5 text-[10px]" style={{ color: 'var(--text-xmuted)' }}>
-            Se cargan y se corrigen en Caja y facturación → Pagos (ahí el buscador también encuentra por N° de comprobante).
+            Se cargan y se corrigen en {donde('pagos', 'Caja y facturación → Pagos')} (ahí el buscador también encuentra por N° de comprobante).
           </p>
         </>
       )}

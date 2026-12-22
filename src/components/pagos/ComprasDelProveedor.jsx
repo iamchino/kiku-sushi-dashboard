@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Package } from 'lucide-react'
 import { cantidadTxt, plata } from '../../lib/compras'
 import { cargarProductosCompra } from '../../lib/comprasApi'
+import { useDonde } from '../../context/useDonde'
 
 // Qué se le compra a un proveedor, según las boletas cargadas con productos
 // (SQL 56). Es solo lectura: la lista se arma sola con cada boleta. Si la base
@@ -12,6 +13,7 @@ const fechaCorta = (s) => {
 }
 
 export default function ComprasDelProveedor({ proveedorId }) {
+  const donde = useDonde()
   const [estado, setEstado] = useState({ listo: false, disponible: false, productos: [] })
 
   useEffect(() => {
@@ -31,7 +33,7 @@ export default function ComprasDelProveedor({ proveedorId }) {
       </p>
       {estado.productos.length === 0 ? (
         <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-          Todavía no hay boletas con productos de este proveedor. Se cargan en Caja → Pagos → Registrar pago.
+          Todavía no hay boletas con productos de este proveedor. Se cargan en {donde('pagos', 'Caja → Pagos')} → Registrar pago.
         </p>
       ) : (
         <div className="space-y-1">

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, CalendarClock, CheckCircle2, CreditCard, Edit2, Flame, History, Plus, Repeat, Trash2 } from 'lucide-react'
+import { AlertTriangle, CalendarClock, CheckCircle2, CreditCard, Edit2, Flame, HandCoins, History, Plus, Repeat, Trash2 } from 'lucide-react'
 import { useEgresos } from '../../hooks/useEgresos'
 import { useProveedores } from '../../hooks/useProveedores'
 import { useEmpleados } from '../../hooks/useEmpleados'
@@ -12,7 +12,10 @@ import GastosFijosModal from '../pagos/GastosFijosModal'
 import { gastosFijosDisponibles } from '../../lib/gastosFijosApi'
 import { resumenTarjeta, separarPendientes, textoCompras, textoFilaTarjeta } from '../../lib/tarjeta'
 import { usePermisos } from '../../context/usePermisos'
+import { useDonde } from '../../context/useDonde'
 import PagarResumenModal from './PagarResumenModal'
+import PagoParcialModal from '../pagos/PagoParcialModal'
+import { admiteParcial, marcaParcial, tieneParciales } from '../../lib/pagoParcial'
 
 // Proyección de pagos: lo pendiente de pagar, separado en dos naturalezas:
 //
@@ -56,7 +59,7 @@ function tiempoLabel(e, hoy) {
   return `vence en ${d} días`
 }
 
-function FilaPendiente({ e, hoy, onEditar, onEliminar, tarjeta = false }) {
+function FilaPendiente({ e, hoy, onEditar, onEliminar, onParcial = null, tarjeta = false }) {
   const urgente = !tarjeta && e.vencimiento && diasHasta(e.vencimiento, hoy) <= 0
   const [historial, setHistorial] = useState(false)
   return (
@@ -84,11 +87,30 @@ function FilaPendiente({ e, hoy, onEditar, onEliminar, tarjeta = false }) {
             <span style={{ color: urgente ? '#F2708C' : 'var(--text-muted)', fontWeight: urgente ? 600 : 400 }}>
               · {tarjeta ? textoFilaTarjeta(e) : tiempoLabel(e, hoy)}
             </span>
+            {marcaParcial(e) && (
+              <span data-parcial-chip={marcaParcial(e).tipo} className="flex items-center gap-0.5 font-semibold"
+                style={{ color: '#5FD3A3' }} title={marcaParcial(e).titulo}>
+                · <HandCoins size={9} /> {marcaParcial(e).texto}
+              </span>
+            )}
           </p>
         </div>
       </div>
       <div className="flex flex-shrink-0 items-center gap-1.5">
-        <span className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>{fmtMoney(e.monto)}</span>
+        {onParcial && admiteParcial(e) && (
+          <button type="button" data-accion-parcial onClick={() => onParcial(e)}
+            title="Pagar una parte de esta factura. Lo que resta sigue pendiente."
+            className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold"
+            style={{ background: 'var(--accent-soft)', color: 'var(--accent-lift)', border: '1px solid var(--accent-border)' }}>
+            <HandCoins size={12} /> Pago parcial
+          </button>
+        )}
+        <span className="text-sm font-bold" style={{ color: 'var(--text-primary)' }} data-monto-fila>
+          {tieneParciales(e) && (
+            <span className="mr-1 text-[10px] font-medium uppercase tracking-wide" style={{ color: 'var(--text-xmuted)' }}>resta</span>
+          )}
+          {fmtMoney(e.monto)}
+        </span>
         <button onClick={() => setHistorial(v => !v)} title="Ver el historial de este pago"
           className="p-1 rounded-md transition-colors"
           style={{ color: historial ? 'var(--accent-lift)' : 'var(--text-xmuted)' }}
@@ -119,7 +141,7 @@ function FilaPendiente({ e, hoy, onEditar, onEliminar, tarjeta = false }) {
   )
 }
 
-function Grupo({ titulo, color, items, hoy, onEditar, onEliminar }) {
+function Grupo({ titulo, color, items, hoy, onEditar, onEliminar, onParcial }) {
   if (items.length === 0) return null
   return (
     <div className="rounded-xl p-4"
@@ -129,7 +151,7 @@ function Grupo({ titulo, color, items, hoy, onEditar, onEliminar }) {
         <span className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>{fmtMoney(sumar(items))}</span>
       </div>
       <div className="space-y-1.5">
-        {items.map(e => <FilaPendiente key={e.id} e={e} hoy={hoy} onEditar={onEditar} onEliminar={onEliminar} />)}
+        {items.map(e => <FilaPendiente key={e.id} e={e} hoy={hoy} onEditar={onEditar} onEliminar={onEliminar} onParcial={onParcial} />)}
       </div>
     </div>
   )
@@ -145,8 +167,12 @@ export default function ProyeccionPagos() {
   const [borrando, setBorrando] = useState(null)
   const [aviso, setAviso] = useState(null)
   const [pagandoResumen, setPagandoResumen] = useState(false)
+  // Pago parcial (SQL 68): la factura a la que se le está pagando una parte.
+  const [parcial, setParcial] = useState(null)
   const { puedeEditar } = usePermisos()
+  const donde = useDonde()
   const editable = puedeEditar('finanzas') || puedeEditar('pagos')
+  const abrirParcial = editable ? (e) => { setAviso(null); setParcial(e) } : null
   // Gastos fijos (SQL 60): el botón aparece solo si la base los tiene.
   const [fijos, setFijos] = useState(false)
   const [verFijos, setVerFijos] = useState(false)
@@ -284,13 +310,13 @@ export default function ProyeccionPagos() {
       ) : (
         <>
           <Grupo titulo="Deuda · vencidos" color="#F2708C"
-            items={grupos.vencidos} hoy={hoy} onEditar={setEditando} onEliminar={setBorrando} />
+            items={grupos.vencidos} hoy={hoy} onEditar={setEditando} onEliminar={setBorrando} onParcial={abrirParcial} />
           <Grupo titulo={`Deuda · vencen en los próximos ${DIAS_ANTES_DE_SER_DEUDA} días`} color="#E8A23F"
-            items={grupos.porVencer} hoy={hoy} onEditar={setEditando} onEliminar={setBorrando} />
+            items={grupos.porVencer} hoy={hoy} onEditar={setEditando} onEliminar={setBorrando} onParcial={abrirParcial} />
           <Grupo titulo="Proyección · más adelante" color="#7FA6F0"
-            items={grupos.proyectados} hoy={hoy} onEditar={setEditando} onEliminar={setBorrando} />
+            items={grupos.proyectados} hoy={hoy} onEditar={setEditando} onEliminar={setBorrando} onParcial={abrirParcial} />
           <Grupo titulo="Proyección · sin fecha de vencimiento" color="#94a3b8"
-            items={grupos.sinFecha} hoy={hoy} onEditar={setEditando} onEliminar={setBorrando} />
+            items={grupos.sinFecha} hoy={hoy} onEditar={setEditando} onEliminar={setBorrando} onParcial={abrirParcial} />
           {tarjeta.length > 0 && (
             <div className="rounded-xl p-4" data-seccion-tarjeta
               style={{ background: 'var(--bg-card)', border: '1px solid rgba(201,160,242,0.35)', boxShadow: 'var(--shadow-card)' }}>
@@ -321,7 +347,7 @@ export default function ProyeccionPagos() {
           )}
           <p className="text-center text-[10px]" style={{ color: 'var(--text-xmuted)' }}>
             Un pago pasa de proyección a deuda solo, {DIAS_ANTES_DE_SER_DEUDA} días antes de su vencimiento ·
-            para pagarlo registralo en Caja → Pagos o marcalo pagado con el lápiz
+            para pagarlo registralo en {donde('pagos', 'Caja → Pagos')} o marcalo pagado con el lápiz
           </p>
         </>
       )}
@@ -343,6 +369,11 @@ export default function ProyeccionPagos() {
 
       {verFijos && (
         <GastosFijosModal onClose={() => setVerFijos(false)} onCambio={() => refetch()} />
+      )}
+
+      {parcial && (
+        <PagoParcialModal factura={parcial} onClose={() => setParcial(null)}
+          onPagado={(mensaje) => { setAviso(mensaje); refetch() }} />
       )}
 
       {editando && (

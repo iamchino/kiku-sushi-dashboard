@@ -6,6 +6,7 @@ import EmpleadoModal from '../finanzas/EmpleadoModal'
 import ConfirmDelete from '../finanzas/ConfirmDelete'
 import { avisosCarnet, estadoCarnet, sinCarnet } from '../../lib/carnet'
 import { legajoNuevoDisponible } from '../../lib/carnetApi'
+import { useDonde } from '../../context/useDonde'
 
 const COLOR_CARNET = { vencido: '#F2708C', por_vencer: '#E8A23F' }
 
@@ -14,6 +15,7 @@ const COLOR_CARNET = { vencido: '#F2708C', por_vencer: '#E8A23F' }
 // el alta centralizada (Caja → Pagos o Liquidación) y el historial se ve en
 // Finanzas → Resumen.
 export default function EmpleadosSection() {
+  const donde = useDonde()
   const { empleados, loading, error, crearEmpleado, actualizarEmpleado, eliminarEmpleado } = useEmpleados()
   const [empModal, setEmpModal] = useState(null)  // null | 'nuevo' | empleado
   const [delEmp, setDelEmp]     = useState(null)
@@ -47,7 +49,7 @@ export default function EmpleadosSection() {
     <div className="space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
-          Ficha de cada empleado. Los sueldos se pagan desde Liquidación o Caja → Pagos.
+          Ficha de cada empleado. Los sueldos se pagan desde Liquidación o {donde('pagos', 'Caja → Pagos')}.
         </p>
         <button onClick={() => setEmpModal('nuevo')}
           className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold text-white transition-all"

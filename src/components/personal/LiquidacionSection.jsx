@@ -4,6 +4,7 @@ import { fmtMoney, fmtFecha } from '../../lib/finanzas'
 import { fmtMinutos, fmtHorasCompacto, fmtHora, fmtFechaHora, diasDeLaSemana } from '../../lib/horas'
 import { ModalShell, Field } from '../finanzas/fields'
 import ConfirmDelete from '../finanzas/ConfirmDelete'
+import { useDonde } from '../../context/useDonde'
 
 const CHIP = {
   pagado:       { label: 'Pagada',       bg: 'rgba(63,191,138,0.12)',  color: '#3FBF8A' },
@@ -19,6 +20,7 @@ const CHIP = {
 // Las liquidaciones ya existentes (cierres semanales y jornales) se siguen
 // viendo y se pueden anular.
 export default function LiquidacionSection({ horas, enCurso }) {
+  const donde = useDonde()
   const {
     semana, resumen, liquidaciones, liquidacionesDia, horasDia, jornadasDia, sueldos,
     fichajes, actualizarFichaje, eliminarFichaje, anularLiquidacionDia, eliminarLiquidacion, loading,
@@ -129,7 +131,7 @@ export default function LiquidacionSection({ horas, enCurso }) {
             acá solo se consultan y corrigen las horas. */}
         <span className="flex items-center gap-1.5 text-[11px] px-3 py-2 rounded-lg"
           style={{ border: '1px dashed var(--border)', color: 'var(--text-muted)' }}>
-          <BadgeDollarSign size={12} /> Los sueldos se pagan en Caja y facturación → Pagos
+          <BadgeDollarSign size={12} /> Los sueldos se pagan en {donde('pagos', 'Caja y facturación → Pagos')}
         </span>
       </div>
 

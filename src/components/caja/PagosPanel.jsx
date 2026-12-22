@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Wallet, Plus, AlertTriangle, Link2, Clock, CheckCircle2, Pencil, Trash2, History, Search, X, Package, FileText, Repeat, Receipt } from 'lucide-react'
+import { Wallet, Plus, AlertTriangle, Link2, Clock, CheckCircle2, Pencil, Trash2, History, Search, X, Package, FileText, Repeat, Receipt, HandCoins } from 'lucide-react'
 import { usePagos } from '../../hooks/usePagos'
 import RegistrarPagoModal from '../pagos/RegistrarPagoModal'
 import HistorialPago from '../pagos/HistorialPago'
@@ -10,6 +10,8 @@ import { contarItemsDePagos } from '../../lib/comprasApi'
 import { gastosFijosDisponibles } from '../../lib/gastosFijosApi'
 import GastosFijosModal from '../pagos/GastosFijosModal'
 import { etiquetaAlicuota } from '../../lib/ivaCompras'
+import PagoParcialModal from '../pagos/PagoParcialModal'
+import { admiteParcial, esPagoParcial, marcaParcial, tieneParciales } from '../../lib/pagoParcial'
 
 // Pagos centralizados: TODOS los egresos del negocio se registran acá, con la
 // caja abierta o cerrada. Un pago es un egreso — Finanzas lo ve al instante.
@@ -72,6 +74,8 @@ export default function PagosPanel({ onCambio = null }) {
   const [aviso, setAviso] = useState(null)
   const [anulando, setAnulando] = useState(null)
   const [verHistorial, setVerHistorial] = useState(null)
+  // Pago parcial (SQL 68): la factura pendiente a la que se le está pagando una parte.
+  const [parcial, setParcial] = useState(null)
   // Gastos fijos (SQL 60): el botón aparece solo si la base los tiene.
   const [fijos, setFijos] = useState(false)
   const [verFijos, setVerFijos] = useState(false)
@@ -248,6 +252,13 @@ export default function PagosPanel({ onCambio = null }) {
                           : p.vencimiento ? ` · vence ${fmtFecha(p.vencimiento)}` : ''}
                       </span>
                     )}
+                    {marcaParcial(p) && (
+                      <span data-parcial-chip={marcaParcial(p).tipo} className="flex items-center gap-1 font-semibold"
+                        style={{ color: marcaParcial(p).tipo === 'resta' ? '#5FD3A3' : 'var(--text-secondary)' }}
+                        title={marcaParcial(p).titulo}>
+                        <HandCoins size={10} /> {marcaParcial(p).texto}
+                      </span>
+                    )}
                     {p.iva_credito !== null && p.iva_credito !== undefined && (
                       <span data-iva-chip className="flex items-center gap-1" style={{ color: 'var(--text-muted)' }}
                         title={`${etiquetaAlicuota(p.iva_alicuota)} · crédito fiscal${p.factura_fecha ? ` · factura del ${fmtFecha(p.factura_fecha)}` : ''}`}>
@@ -291,7 +302,20 @@ export default function PagosPanel({ onCambio = null }) {
                   </div>
                 </div>
                 <div className="flex items-center gap-1 flex-shrink-0">
-                  <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  {/* A una factura pendiente se le puede pagar una parte: el
+                      resto sigue pendiente (SQL 68). */}
+                  {admiteParcial(p) && (
+                    <button type="button" data-accion-parcial onClick={() => { setAviso(null); setParcial(p) }}
+                      title="Pagar una parte de esta factura. Lo que resta sigue pendiente."
+                      className="mr-1 flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold"
+                      style={{ background: 'var(--accent-soft)', color: 'var(--accent-lift)', border: '1px solid var(--accent-border)' }}>
+                      <HandCoins size={12} /> Pago parcial
+                    </button>
+                  )}
+                  <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }} data-monto-fila>
+                    {p.estado === 'pendiente' && tieneParciales(p) && (
+                      <span className="mr-1 text-[10px] font-medium uppercase tracking-wide" style={{ color: 'var(--text-xmuted)' }}>resta</span>
+                    )}
                     {fmtMoney(p.monto)}
                   </span>
                   {/* Se corrige desde la misma pantalla donde se cargó: antes
@@ -333,10 +357,19 @@ export default function PagosPanel({ onCambio = null }) {
         <GastosFijosModal onClose={() => setVerFijos(false)} onCambio={() => { recargar(); onCambio?.() }} />
       )}
 
+      {parcial && (
+        <PagoParcialModal factura={parcial} onClose={() => setParcial(null)}
+          onPagado={(mensaje) => { setAviso(mensaje); recargar(); onCambio?.() }} />
+      )}
+
       {anulando && (
         <ConfirmDelete
           titulo="Anular pago"
           mensaje={`¿Anulás "${anulando.descripcion}" por ${fmtMoney(anulando.monto)}?${
+            esPagoParcial(anulando) ? ' Es un pago parcial: ese importe vuelve a lo que resta de la factura.' : ''
+          }${
+            tieneParciales(anulando) ? ' Ojo: esta factura tiene pagos parciales. Primero hay que anular esos pagos; si no, la base no la deja anular.' : ''
+          }${
             anulando.pagado_desde
               ? ' La plata vuelve a la caja de donde había salido y el arqueo se corrige solo.'
               : ' No había salido de ninguna caja.'

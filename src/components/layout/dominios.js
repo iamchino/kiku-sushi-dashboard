@@ -1,5 +1,5 @@
 import {
-  ConciergeBell, ChefHat, Wallet, Users, BarChart2, Settings,
+  ConciergeBell, ChefHat, Wallet, Users, BarChart2, Settings, HandCoins,
 } from 'lucide-react'
 
 // Los DOMINIOS de la navegación. El agrupamiento real vive en la base
@@ -9,7 +9,10 @@ import {
 export const DOMINIOS = [
   { grupo: 'Servicio', icon: ConciergeBell, hint: 'El salón, ahora' },
   { grupo: 'Producto', icon: ChefHat,       hint: 'Carta, stock y producción' },
-  { grupo: 'Dinero',   icon: Wallet,        hint: 'Caja, pagos y finanzas' },
+  { grupo: 'Dinero',   icon: Wallet,        hint: 'Caja y finanzas' },
+  // Desde el SQL 69: Pagos (con pantalla propia), Proveedores y Cuentas
+  // corrientes. Sin ese SQL ningún recurso tiene este grupo y no aparece.
+  { grupo: 'Cuentas a pagar', icon: HandCoins, hint: 'Pagos, proveedores y cuentas corrientes' },
   { grupo: 'Análisis', icon: BarChart2,     hint: 'Ventas y clientes' },
   { grupo: 'Equipo',   icon: Users,         hint: 'Personal y fichaje' },
   { grupo: 'Ajustes',  icon: Settings,      hint: 'Configuración' },
@@ -49,3 +52,18 @@ export function dominiosVisibles(visibles) {
 export function dominioDeRuta(dominios, pathname) {
   return dominios.find(d => d.items.some(r => r.ruta === pathname)) ?? null
 }
+
+/**
+ * "Cuentas a pagar → Pagos": dónde está una pantalla en el menú, según el
+ * catálogo que vino de la base. Si el recurso no tiene pantalla propia (Pagos
+ * antes del SQL 69, que era una pestaña de Caja) o no está en el catálogo,
+ * devuelve `respaldo`.
+ */
+export function dondeEsta(recursos, id, respaldo = '') {
+  const r = (recursos || []).find(x => x.id === id)
+  if (!r || !r.ruta || !r.grupo) return respaldo
+  return `${r.grupo} → ${r.nombre}`
+}
+
+/** ¿Pagos tiene pantalla propia (SQL 69)? Si no, es una pestaña de Caja. */
+export const pagosTienePantalla = (recursos) => Boolean((recursos || []).find(x => x.id === 'pagos')?.ruta)

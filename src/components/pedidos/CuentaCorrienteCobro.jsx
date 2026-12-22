@@ -1,6 +1,7 @@
 import { AlertTriangle, Split } from 'lucide-react'
 import { formatMoney } from '../../lib/printing'
 import { cuentaTieneDatosFiscales, cuentaUsable, etiquetaCuenta } from '../../lib/cuentasCorrientes'
+import { useDonde } from '../../context/useDonde'
 
 /**
  * Bloque que aparece al elegir "Cuenta corriente" como único medio de pago
@@ -12,6 +13,7 @@ import { cuentaTieneDatosFiscales, cuentaUsable, etiquetaCuenta } from '../../li
 export default function CuentaCorrienteCobro({
   cuentas, cuentaId, setCuentaId, nroOp, setNroOp, total, disabled = false, onDividir,
 }) {
+  const donde = useDonde()
   const cuenta = cuentas.find(c => c.id === cuentaId) || null
   const monto = Number(total || 0)
   const saldo = Number(cuenta?.saldo || 0)
@@ -90,7 +92,7 @@ export default function CuentaCorrienteCobro({
 
       <p className="text-[10px] leading-4" style={{ color: 'var(--text-muted)' }}>
         No es plata: queda anotado en la cuenta y no entra al arqueo de caja.
-        {cuenta && !cuentaTieneDatosFiscales(cuenta) && ' Esta cuenta no tiene CUIT y razón social cargados: para Factura A completalos en Dinero → Cuentas corrientes.'}
+        {cuenta && !cuentaTieneDatosFiscales(cuenta) && ` Esta cuenta no tiene CUIT y razón social cargados: para Factura A completalos en ${donde('cuentas_corrientes', 'Dinero → Cuentas corrientes')}.`}
       </p>
     </div>
   )

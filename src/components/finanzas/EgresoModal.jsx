@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { AlertTriangle, ArrowDownCircle } from 'lucide-react'
 import { Field, Select, TextArea, ModalShell } from './fields'
 import { CATEGORIAS, MEDIOS_PAGO, MEDIO_CANJE, errorDeCanje, localDateISO } from '../../lib/finanzas'
+import { avisoAlCorregir } from '../../lib/pagoParcial'
 
 const SUBTIPOS_SUELDO = ['sueldo', 'adelanto', 'aguinaldo', 'extra']
 
@@ -93,6 +94,14 @@ export default function EgresoModal({ initial, defaults, proveedores = [], emple
   return (
     <ModalShell title={title || (initial ? 'Editar egreso' : 'Nuevo egreso')} icon={ArrowDownCircle} onClose={onClose}>
       <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        {/* Factura con pagos parciales, o un pago parcial (SQL 68): qué es el
+            monto de este formulario. */}
+        {initial && avisoAlCorregir(initial) && (
+          <p className="rounded-lg px-3 py-2.5 text-[11px] leading-5" data-aviso-parcial
+            style={{ background: 'var(--accent-soft)', border: '1px solid var(--accent-border)', color: 'var(--text-secondary)' }}>
+            {avisoAlCorregir(initial)}
+          </p>
+        )}
         {err && (
           <div className="flex items-center gap-2 px-3 py-2.5 rounded-lg text-xs"
             style={{ background: 'rgba(227,77,107,0.08)', border: '1px solid rgba(227,77,107,0.15)', color: '#F2708C' }}>

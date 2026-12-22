@@ -59,10 +59,16 @@ export function validarIva({ monto, iva, fechaFactura }, hoyISO = localDateISO()
   return { ok: true, iva: r2(v), sinIva: r2(m - v) }
 }
 
+/**
+ * El total de la factura de un pago. Si se pagó en partes (SQL 68), el `monto`
+ * de la fila es solo lo que resta (o el último pago): se suma lo ya pagado.
+ */
+export const totalFactura = (e) => r2((Number(e?.monto) || 0) + (Number(e?.pagado_parcial) || 0))
+
 /** Suma el IVA de una lista de pagos (los que lo tienen cargado). */
 export function resumenIvaCompras(egresos = []) {
   const con = egresos.filter(e => e.iva_credito !== null && e.iva_credito !== undefined)
-  const total = r2(con.reduce((s, e) => s + (Number(e.monto) || 0), 0))
+  const total = r2(con.reduce((s, e) => s + totalFactura(e), 0))
   const iva = r2(con.reduce((s, e) => s + (Number(e.iva_credito) || 0), 0))
   return { facturas: con.length, total, iva, sinIva: r2(total - iva) }
 }
@@ -98,10 +104,12 @@ export function filasLibroIvaCompras(egresos = []) {
     'Comprobante': e.comprobante_nro || '',
     'Descripción': e.descripcion || '',
     'Alícuota': etiquetaAlicuota(e.iva_alicuota).replace(/^IVA /, ''),
-    'Sin IVA (neto y otros)': r2(Number(e.monto) - Number(e.iva_credito)),
+    'Sin IVA (neto y otros)': r2(totalFactura(e) - Number(e.iva_credito)),
     'IVA (crédito fiscal)': r2(e.iva_credito),
-    'Total': r2(e.monto),
-    'Estado': e.estado === 'pendiente' ? 'Pendiente de pago' : e.medio_pago === 'canje' ? 'Pagada con canje' : 'Pagada',
+    'Total': totalFactura(e),
+    'Estado': e.estado === 'pendiente'
+      ? (Number(e.pagado_parcial) > 0 ? 'Pagada en parte' : 'Pendiente de pago')
+      : e.medio_pago === 'canje' ? 'Pagada con canje' : 'Pagada',
   }))
   if (filas.length > 0) {
     const r = resumenIvaCompras(con)

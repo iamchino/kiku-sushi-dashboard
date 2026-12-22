@@ -149,6 +149,7 @@ export const CAMPO_PAGO = {
   iva_credito: 'IVA de la factura',
   iva_alicuota: 'alícuota del IVA',
   factura_fecha: 'fecha de la factura',
+  pagado_parcial: 'pagado en partes',
 }
 
 const ORIGEN_TEXTO = {
@@ -161,7 +162,7 @@ const ORIGEN_TEXTO = {
 export function valorPago(campo, valor) {
   if (valor === null || valor === undefined || valor === '') return '—'
   if (campo === 'iva_credito') return `$${Number(valor).toLocaleString('es-AR', { minimumFractionDigits: 2 })}`
-  if (campo === 'monto') return `$${Number(valor).toLocaleString('es-AR', { minimumFractionDigits: 2 })}`
+  if (campo === 'monto' || campo === 'pagado_parcial') return `$${Number(valor).toLocaleString('es-AR', { minimumFractionDigits: 2 })}`
   if (campo === 'pagado_desde') return ORIGEN_TEXTO[valor] || String(valor)
   if (campo === 'caja_turno_id' || campo === 'proveedor_id' || campo === 'empleado_id') return 'asignado'
   if (campo === 'cuenta_id') return 'asignada'
@@ -171,7 +172,7 @@ export function valorPago(campo, valor) {
 
 // Los cambios de un renglón 'editado', ya filtrados y traducidos.
 // Se ocultan los campos que no le dicen nada a nadie.
-const OCULTOS = new Set(['id', 'created_at', 'updated_at', 'usuario_id', 'periodo', 'gasto_fijo_id'])
+const OCULTOS = new Set(['id', 'created_at', 'updated_at', 'usuario_id', 'periodo', 'gasto_fijo_id', 'pago_parcial_de'])
 
 export function cambiosDePago(fila) {
   const cambios = fila?.detalle?.cambios
@@ -219,13 +220,17 @@ export async function cargarEgresosPeriodo(desde, hasta) {
  * Lo usa la ficha del proveedor: "Facturas y pagos".
  */
 export async function cargarPagosDeProveedor(proveedorId, limite = 300) {
-  const { data, error } = await supabase
+  const COLUMNAS = 'id, fecha, descripcion, monto, estado, medio_pago, comprobante_nro, vencimiento, categoria'
+  const leer = (columnas) => supabase
     .from('egresos')
-    .select('id, fecha, descripcion, monto, estado, medio_pago, comprobante_nro, vencimiento, categoria')
+    .select(columnas)
     .eq('proveedor_id', proveedorId)
     .order('fecha', { ascending: false })
     .order('created_at', { ascending: false })
     .limit(limite)
+  // Con los pagos parciales (SQL 68) si la base los tiene; si no, como siempre.
+  let { data, error } = await leer(`${COLUMNAS}, pagado_parcial, pago_parcial_de`)
+  if (error) ({ data, error } = await leer(COLUMNAS))
   if (error) throw new Error(error.message)
   return data || []
 }

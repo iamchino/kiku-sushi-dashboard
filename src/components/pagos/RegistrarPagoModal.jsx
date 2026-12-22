@@ -11,6 +11,8 @@ import { explicarRepeticion, limpiarMes, mesTexto } from '../../lib/gastosFijos'
 import { gastoFijoDesdePago, gastosFijosDisponibles } from '../../lib/gastosFijosApi'
 import { ALICUOTAS_COMPRA, alicuotaDe, ivaDesdeTotal, validarIva } from '../../lib/ivaCompras'
 import { guardarIvaDePago, ivaComprasDisponible } from '../../lib/ivaComprasApi'
+import { avisoAlCorregir, esPagoParcial } from '../../lib/pagoParcial'
+import { useDonde } from '../../context/useDonde'
 
 // Alta centralizada de pagos: ESTE es el único formulario para registrar un
 // egreso del negocio. Lo usan Caja → Pagos, el arqueo del turno abierto
@@ -68,6 +70,8 @@ export default function RegistrarPagoModal({
     empleados, turnoAbierto, bancoCuenta, cuentas, registrarPago, editarPago, registrarCompra, editarCompra,
   } = usePagos({ lista: false })
   const { proveedores } = useProveedores()
+  const donde = useDonde()
+  const dondeCuentas = donde('cuentas_corrientes', 'Dinero → Cuentas corrientes')
 
   const edicion = Boolean(initial)
 
@@ -247,14 +251,21 @@ export default function RegistrarPagoModal({
       return 'Transferencia sin origen registrado: queda anotada, sin descontar de ninguna cuenta.'
     }
     if (esTarjetaCredito && !edicion) return 'Tarjeta de crédito: la plata sale cuando se paga el resumen. Si todavía no lo pagaste, guardalo como Pendiente: queda en Proyección → «Tarjeta de crédito» y se marca pagado junto con el resumen.'
-    if (esCanje) return 'Canje: la factura se cancela sin plata. Queda como pagada y no toca ninguna caja ni cuenta; tampoco cuenta como plata que salió en Finanzas ni en el cash flow. Si a cambio la otra parte va a consumir en el local, creá o ampliá su cuenta en Dinero → Cuentas corrientes.'
+    if (esCanje) return 'Canje: la factura se cancela sin plata. Queda como pagada y no toca ninguna caja ni cuenta; tampoco cuenta como plata que salió en Finanzas ni en el cash flow. Si a cambio la otra parte va a consumir en el local, creá o ampliá su cuenta en ' + dondeCuentas + '.'
     return 'No es efectivo ni transferencia: se registra sin tocar la caja ni la cuenta del banco.'
-  }, [modoProyeccion, form.vencimiento, pendiente, turnoAbierto, esEfectivo, esTransferencia, esCanje, esTarjetaCredito, origenResuelto, nombreCuenta, edicion])
+  }, [modoProyeccion, form.vencimiento, pendiente, turnoAbierto, esEfectivo, esTransferencia, esCanje, esTarjetaCredito, origenResuelto, nombreCuenta, edicion, dondeCuentas])
 
   // Lo que ya tenía cargado el pago (solo al editar). Si tenía productos, la
   // sección arranca abierta con ellos.
   const pagoId = initial?.id || null
-  const montoInicial = Number(initial?.monto) || 0
+  // El IVA y los productos son de la factura entera. En una factura con pagos
+  // parciales (SQL 68) el monto de este formulario es lo que resta: el total
+  // suma lo ya pagado en partes.
+  const enPartes = Number(initial?.pagado_parcial) || 0
+  const montoBoleta = enPartes > 0 && numero(form.monto) !== null ? String(numero(form.monto) + enPartes) : form.monto
+  // En una factura con pagos parciales (SQL 68) el monto es lo que resta: la
+  // boleta se compara con el total (lo que resta + lo ya pagado en partes).
+  const montoInicial = (Number(initial?.monto) || 0) + (Number(initial?.pagado_parcial) || 0)
   useEffect(() => {
     if (!pagoId) return undefined
     let vivo = true
@@ -294,7 +305,7 @@ export default function RegistrarPagoModal({
     setFilas(actuales => armarFilas({ productos: compras.productos, existentes, actuales }))
   }, [conProductos, compras, itemsOriginales])
 
-  const ofreceProductos = compras.disponible === true && !modoProyeccion && !esSueldo
+  const ofreceProductos = compras.disponible === true && !modoProyeccion && !esSueldo && !esPagoParcial(initial)
     && (puedeLlevarProductos(form.categoria) || itemsOriginales.length > 0)
   const filasAEnviar = ofreceProductos && conProductos ? filas : []
   const hayItems = itemsParaGuardar(filasAEnviar).length > 0
@@ -303,7 +314,7 @@ export default function RegistrarPagoModal({
   const vaComoCompra = compras.disponible === true && (hayItems || itemsOriginales.length > 0)
   const saleDelStock = vaComoCompra && itemsOriginales.length > 0 && !hayItems
   const problemaProductos = hayItems
-    ? problemaBoleta({ filas: filasAEnviar, monto: form.monto, permitirDiferencia })
+    ? problemaBoleta({ filas: filasAEnviar, monto: montoBoleta, permitirDiferencia })
     : null
   const proveedorNombre = (proveedores || []).find(p => p.id === form.proveedor_id)?.razon_social || ''
 
@@ -312,6 +323,7 @@ export default function RegistrarPagoModal({
   // Un punto solo es DECIMAL: "16.644" son dieciséis pesos. Por eso debajo del
   // campo se repite lo que se entendió, y se avisa si tiene pinta de miles.
   const montoNum = numero(form.monto)
+  const montoFactura = montoNum === null ? null : montoNum + enPartes
   const montoEnMiles = pareceMiles(form.monto)
 
   // El gasto fijo: el día sale del vencimiento (o de la fecha) y el nombre de
@@ -328,12 +340,12 @@ export default function RegistrarPagoModal({
     : null
 
   // IVA: con una alícuota se calcula del monto, hasta que alguien lo escriba.
-  const ofreceIva = ivaOk === true && !esSueldo
+  const ofreceIva = ivaOk === true && !esSueldo && !esPagoParcial(initial)
   const tasaIva = ALICUOTAS_COMPRA.find(a => a.id === alicuota)?.tasa || null
-  const ivaEscrito = ivaTocado || !tasaIva ? ivaTexto : (montoNum > 0 ? String(ivaDesdeTotal(montoNum, tasaIva)) : '')
+  const ivaEscrito = ivaTocado || !tasaIva ? ivaTexto : (montoNum > 0 ? String(ivaDesdeTotal(montoFactura, tasaIva)) : '')
   const fechaFacturaEf = fechaFactura || form.fecha
   const ivaCheck = ofreceIva && conIva
-    ? validarIva({ monto: montoNum, iva: ivaEscrito, fechaFactura: fechaFacturaEf })
+    ? validarIva({ monto: montoFactura, iva: ivaEscrito, fechaFactura: fechaFacturaEf })
     : null
   const elegirAlicuota = (id) => {
     setAlicuota(id)
@@ -353,8 +365,8 @@ export default function RegistrarPagoModal({
         || (ivaNuevo !== null && (alicuotaParaGuardar() !== (initial?.iva_alicuota || null) || fechaFacturaEf !== (initial?.factura_fecha?.slice(0, 10) || null))))
     : ivaNuevo !== null)
   function alicuotaParaGuardar() {
-    if (alicuota !== 'mixto') return ivaTocado && tasaIva && Math.abs(ivaDesdeTotal(montoNum, tasaIva) - (ivaCheck?.iva || 0)) > 1
-      ? alicuotaDe(montoNum, ivaCheck?.iva)
+    if (alicuota !== 'mixto') return ivaTocado && tasaIva && Math.abs(ivaDesdeTotal(montoFactura, tasaIva) - (ivaCheck?.iva || 0)) > 1
+      ? alicuotaDe(montoFactura, ivaCheck?.iva)
       : alicuota
     return 'mixto'
   }
@@ -380,10 +392,12 @@ export default function RegistrarPagoModal({
         // Si el IVA nuevo entra en el monto viejo (o se saca), va primero: así
         // bajar el monto y el IVA a la vez no choca con la regla de la base.
         let colaIva = ''
-        const ivaPrimero = ivaCambia && (ivaNuevo === null || ivaNuevo <= Number(initial.monto))
+        const ivaPrimero = ivaCambia && (ivaNuevo === null || ivaNuevo <= Number(initial.monto) + enPartes)
         if (ivaPrimero) { await guardarIva(initial.id); colaIva = textoIva() }
         const resultado = vaComoCompra
-          ? await editarCompra(initial, datos, filasAEnviar, motivo, permitirDiferencia)
+          // Con pagos parciales la base compara los productos con lo que resta:
+          // la cuenta contra el total ya se hizo acá.
+          ? await editarCompra(initial, datos, filasAEnviar, motivo, permitirDiferencia || enPartes > 0)
           : await editarPago(initial, datos, motivo)
         if (ivaCambia && !ivaPrimero) {
           try { await guardarIva(initial.id); colaIva = textoIva() } catch (err) { colaIva = ` El pago se corrigió, pero no el IVA (${err.message}).` }
@@ -454,6 +468,14 @@ export default function RegistrarPagoModal({
     <ModalShell title={edicion ? 'Editar pago' : titulo} icon={edicion ? Pencil : Wallet} onClose={onClose}
       maxW={ofreceProductos && conProductos ? 'max-w-2xl' : 'max-w-md'}>
       <div className="p-5 space-y-4">
+        {/* Factura con pagos parciales, o un pago parcial (SQL 68): qué es el
+            monto de este formulario. */}
+        {edicion && avisoAlCorregir(initial) && (
+          <p className="rounded-lg px-3 py-2.5 text-[11px] leading-5" data-aviso-parcial
+            style={{ background: 'var(--accent-soft)', border: '1px solid var(--accent-border)', color: 'var(--text-secondary)' }}>
+            {avisoAlCorregir(initial)}
+          </p>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <Select label="Categoría" value={form.categoria} onChange={set('categoria')} required
             options={CATEGORIAS.map(c => ({ value: c.id, label: c.label }))} />
@@ -549,8 +571,8 @@ export default function RegistrarPagoModal({
             productos={compras.productos}
             filas={filas}
             setFilas={setFilas}
-            monto={form.monto}
-            onUsarTotal={(total) => { set('monto')(String(total)); setPermitirDiferencia(false) }}
+            monto={montoBoleta}
+            onUsarTotal={(total) => { set('monto')(String(enPartes > 0 ? Math.max(Math.round((total - enPartes) * 100) / 100, 0) : total)); setPermitirDiferencia(false) }}
             permitirDiferencia={permitirDiferencia}
             setPermitirDiferencia={setPermitirDiferencia}
             proveedorNombre={proveedorNombre}

@@ -88,7 +88,7 @@ export function problemaCuentaCorriente(pagos = [], cuentas = [], previos = []) 
   for (const [id, monto] of porCuenta) {
     const cuenta = cuentas.find(c => c.id === id)
     if (!cuenta) return 'La cuenta corriente elegida ya no está disponible (se desactivó o se borró).'
-    if (cuenta.vencida) return `La cuenta corriente "${cuenta.nombre}" está vencida. Un admin puede extender la vigencia desde Dinero → Cuentas corrientes.`
+    if (cuenta.vencida) return `La cuenta corriente "${cuenta.nombre}" está vencida. Se puede extender la vigencia desde la pantalla Cuentas corrientes.`
     const devuelto = previos
       .filter(p => p.cuenta_corriente_id === id)
       .reduce((a, p) => a + Number(p.monto || 0), 0)

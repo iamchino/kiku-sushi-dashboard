@@ -4,6 +4,7 @@ import { ModalShell } from '../fields'
 import { fmtPlata, labelMes } from '../../../lib/cashflow'
 import { cargarDetalleCelda } from '../../../lib/cashflowApi'
 import { catLabel, fmtFecha } from '../../../lib/finanzas'
+import { useDonde } from '../../../context/useDonde'
 
 // Qué hay adentro de una celda de egresos: los pagos ya hechos en ese mes y
 // los pendientes cargados que vencen en él. Solo lectura: los pagos se cargan
@@ -44,6 +45,7 @@ function Lista({ titulo, items, campoFecha, vacio }) {
 }
 
 export default function DetalleCeldaModal({ grupo, mes, celda, esMesEnCurso, onClose }) {
+  const donde = useDonde()
   const [estado, setEstado] = useState({ loading: true, error: null, pagados: [], pendientes: [] })
 
   useEffect(() => {
@@ -96,7 +98,7 @@ export default function DetalleCeldaModal({ grupo, mes, celda, esMesEnCurso, onC
         )}
 
         <p className="text-[11px] leading-4" style={{ color: 'var(--text-xmuted)' }}>
-          Incluye: {grupo.categorias.map(catLabel).join(', ')}. Los pagos se cargan desde Caja → Pagos; los
+          Incluye: {grupo.categorias.map(catLabel).join(', ')}. Los pagos se cargan desde {donde('pagos', 'Caja → Pagos')}; los
           pendientes, desde Proyección de pagos.
         </p>
       </div>

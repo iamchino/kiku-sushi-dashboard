@@ -14,6 +14,7 @@ import { etiquetaTipo } from '../lib/controlDescuento'
 import { TIPOS_STOCK } from '../lib/stockNiveles'
 import { exportarInventarioExcel } from '../lib/inventarioExcel'
 import { localDateISO } from '../lib/finanzas'
+import { useDonde } from '../context/useDonde'
 
 function PrecioCell({ item, onSave }) {
   const [editing, setEditing] = useState(false)
@@ -103,6 +104,7 @@ function TipoBadge({ item }) {
 }
 
 function ItemRow({ item, showCostColumns = true, updatePrecio, openEdit, setDeleteTarget }) {
+  const donde = useDonde()
   const [showHistory, setShowHistory] = useState(false)
   const costo = costoReal(item)
   const rend = parseFloat(item.rendimiento) || 1
@@ -191,7 +193,7 @@ function ItemRow({ item, showCostColumns = true, updatePrecio, openEdit, setDele
               onClick={() => openEdit(item, 'entrada')}
               className="h-7 px-2 rounded-lg flex items-center gap-1 text-[11px] font-semibold"
               style={{ color: '#3FBF8A', border: '1px solid rgba(63,191,138,0.35)' }}
-              title="Entrada a mano, sin boleta. Las compras con boleta se cargan en Caja → Pagos con sus productos."
+              title={`Entrada a mano, sin boleta. Las compras con boleta se cargan en ${donde('pagos', 'Caja → Pagos')} con sus productos.`}
             >
               <Plus size={12} /> Entrada
             </button>

@@ -15,6 +15,7 @@ import CajaFuerteResumen from './CajaFuerteResumen'
 import IvaVentasResumen from './IvaVentasResumen'
 import IvaComprasResumen from './IvaComprasResumen'
 import DisponibleHoy from './DisponibleHoy'
+import { useDonde } from '../../context/useDonde'
 
 // Resumen de Finanzas: la "foto del negocio" en una sola pantalla, pensada
 // para leerse de un vistazo sin conocer el sistema. Todo lo que se puede
@@ -162,6 +163,7 @@ function CierresDeCaja({ turnos }) {
 // Historial de pagos del período. El alta vive en Caja → Pagos; acá se ve
 // todo lo pagado y se puede corregir un pago puntual.
 function HistorialDePagos({ desde, hasta }) {
+  const donde = useDonde()
   const { egresos, loading, error, actualizarEgreso, eliminarEgreso } = useEgresos(desde, hasta)
   const { proveedores } = useProveedores()
   const { empleados } = useEmpleados()
@@ -238,7 +240,7 @@ function HistorialDePagos({ desde, hasta }) {
         </button>
       )}
       <p className="mt-2 text-[10px] text-center" style={{ color: 'var(--text-xmuted)' }}>
-        Los pagos nuevos se registran en Caja y facturación → Pagos
+        Los pagos nuevos se registran en {donde('pagos', 'Caja y facturación → Pagos')}
       </p>
 
       {editando && (

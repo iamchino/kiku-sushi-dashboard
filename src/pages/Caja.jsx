@@ -39,6 +39,7 @@ import ArqueoCajaSection from '../components/caja/ArqueoCajaSection'
 import PagosPanel from '../components/caja/PagosPanel'
 import CajaFuertePanel from '../components/caja/CajaFuertePanel'
 import { usePermisos } from '../context/usePermisos'
+import { pagosTienePantalla } from '../components/layout/dominios'
 import FacturarModal from '../components/caja/FacturarModal'
 import NotaCreditoModal from '../components/caja/NotaCreditoModal'
 import ComprobanteDatosModal from '../components/caja/ComprobanteDatosModal'
@@ -58,7 +59,9 @@ const SECCIONES_CAJA = [
   { id: 'arqueo', label: 'Arqueo y movimientos', icon: WalletCards },
   // Pagos centralizados: todos los egresos del negocio salen de acá, con la
   // caja abierta o cerrada. Solo lo ve quien tiene el permiso 'pagos'.
-  { id: 'pagos', label: 'Pagos', icon: Banknote, recurso: 'pagos' },
+  // Desde el SQL 69 Pagos tiene pantalla propia (Cuentas a pagar → Pagos) y
+  // esta pestaña deja de mostrarse: `soloSinPantalla`.
+  { id: 'pagos', label: 'Pagos', icon: Banknote, recurso: 'pagos', soloSinPantalla: true },
   { id: 'caja_fuerte', label: 'Caja fuerte', icon: Landmark, recurso: 'caja_fuerte' },
 ]
 
@@ -851,7 +854,7 @@ export default function CajaPage() {
   const [customFrom, setCustomFrom] = useState('')
   const [customTo,   setCustomTo]   = useState('')
 
-  const { puede, puedeEditar } = usePermisos()
+  const { puede, puedeEditar, recursos } = usePermisos()
 
   // `caja_historico` separa operar el turno de ver la foto del negocio. Sin ese
   // permiso la pantalla queda fija en HOY: se factura, se cargan pagos y se
@@ -897,7 +900,8 @@ export default function CajaPage() {
   // La seccion Caja fuerte ES la vista del saldo, asi que pide `ver`. Poder
   // depositar (`editar`) no la abre: para eso esta el boton "Guardar en caja
   // fuerte" dentro de Arqueo, que no muestra ningun total.
-  const seccionesVisibles = SECCIONES_CAJA.filter(t => !t.recurso || puede(t.recurso))
+  const pagosAparte = pagosTienePantalla(recursos)
+  const seccionesVisibles = SECCIONES_CAJA.filter(t => (!t.recurso || puede(t.recurso)) && !(t.soloSinPantalla && pagosAparte))
 
   const resumenPagos = useMemo(() => resumenMediosPago(pedidos), [pedidos])
 
