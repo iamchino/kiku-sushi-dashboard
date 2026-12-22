@@ -4,6 +4,8 @@ import { startOfDay, endOfDay, subDays } from 'date-fns'
 import { calculateOrderTotal, clampDiscount, parseCurrencyValue, effectiveDiscountAmount } from '../lib/orders'
 import { aplicarDescuentoPedido as aplicarDescLib, quitarDescuentoPedido as quitarDescLib } from '../lib/descuento'
 import { getAuthorizedComprobante } from '../lib/fiscal'
+import { esProgramado, ventanaDeHoy } from '../lib/programados'
+import { conAdelantos, registrarAdelanto } from '../lib/programadosApi'
 
 export const ESTADOS = ['pendiente', 'preparando', 'listo', 'entregado']
 
@@ -63,21 +65,33 @@ export function usePedidos(options = {}) {
     mode = 'today',
     dateFrom = null,
     dateTo = null,
+    // Pedidos que la pantalla tiene a la vista pero no están en esta lista
+    // (los programados para otro día, que Órdenes lee aparte): un ref.
+    extrasRef = null,
   } = options
 
   const [pedidos, setPedidos]   = useState([])
   const [loading, setLoading]   = useState(true)
   const [error,   setError]     = useState(null)
+  // ¿La base tiene los pagos adelantados (SQL 70)? null = todavía no se sabe.
+  const [adelantosDisponibles, setAdelantosDisponibles] = useState(null)
 
   const fetchPedidos = useCallback(async () => {
-    const armarQuery = (columnasItems) => {
+    // `porHorario`: en vez de por fecha de carga, busca por horario de salida
+    // (los pedidos que se cargaron antes para hoy).
+    const armarQuery = (columnasItems, porHorario = false) => {
       let q = supabase
         .from('pedidos')
         .select(`*, pedido_items(${columnasItems}), comprobantes_fiscales(*), pagos(id, medio_pago, monto, numero_operacion, notas, created_at)`)
         .order('created_at', { ascending: false })
       if (mode === 'today') {
+        // "Hoy" llega hasta las 6 de mañana: un pedido para las 0:30 es de
+        // esta noche. Lo que es para otro día no entra (tiene su fecha).
+        const { desde, hasta } = ventanaDeHoy()
+        const col = porHorario ? 'programado_para' : 'created_at'
         q = q
-          .gte('created_at', startOfDay(new Date()).toISOString())
+          .gte(col, desde)
+          .lte(col, hasta)
           .neq('estado', 'cancelado')
       } else {
         const from = dateFrom
@@ -95,22 +109,40 @@ export function usePedidos(options = {}) {
     const COLS_ITEMS = 'id, nombre, cantidad, precio_unitario, notas, menu_item_id, variante_id, enviado_cocina, enviado_at, listo_at, tomado_at, servido_at'
     // Base sin la migración del KDS por plato: se reintenta sin las columnas nuevas.
     const COLS_ITEMS_VIEJAS = 'id, nombre, cantidad, precio_unitario, notas, menu_item_id, variante_id, enviado_at, listo_at, tomado_at'
-    let query = armarQuery(COLS_ITEMS)
-
     // OJO: new Date("2026-05-28") se parsea como UTC midnight, lo que en
     // Argentina (UTC-3) corre el límite y deja afuera pedidos de la noche.
     // Por eso armarQuery fuerza parseo en hora LOCAL agregando 'T00:00:00'.
-    let resPedidos = await query
-
-    if (resPedidos.error && /servido_at|enviado_cocina/i.test(resPedidos.error.message || '')) {
-      query = armarQuery(COLS_ITEMS_VIEJAS)
-      resPedidos = await query
+    const leer = async (porHorario = false) => {
+      let res = await armarQuery(COLS_ITEMS, porHorario)
+      if (res.error && /servido_at|enviado_cocina/i.test(res.error.message || '')) {
+        res = await armarQuery(COLS_ITEMS_VIEJAS, porHorario)
+      }
+      return res
     }
+    const resPedidos = await leer()
 
     if (resPedidos.error) setError(resPedidos.error.message)
     else {
       setError(null)
-      const list = resPedidos.data || []
+      let list = resPedidos.data || []
+      if (mode === 'today') {
+        // Cocina: se suman los pedidos que se cargaron otro día con horario
+        // de salida para hoy, y se sacan los que son para otro día.
+        const porHorario = await leer(true)
+        if (!porHorario.error) {
+          const vistos = new Set(list.map(p => p.id))
+          list = list.concat((porHorario.data || []).filter(p => !vistos.has(p.id)))
+        }
+        list = list.filter(p => !esProgramado(p))
+      } else {
+        // Órdenes: cada pedido con sus pagos adelantados (si la base los tiene).
+        const desde = dateFrom
+          ? startOfDay(new Date(`${dateFrom}T00:00:00`))
+          : startOfDay(subDays(new Date(), 6))
+        const r = await conAdelantos(list, desde.toISOString())
+        list = r.pedidos
+        setAdelantosDisponibles(r.disponible)
+      }
       // pedido_items.menu_item_id no tiene FK declarada, así que el embed de
       // PostgREST no trae la imagen. Resolvemos el join acá: buscamos las
       // imágenes de los productos involucrados y las pegamos en cada item.
@@ -171,11 +203,15 @@ export function usePedidos(options = {}) {
     entregados: grouped.entregado?.length  || 0,
   }), [pedidos, grouped])
 
+  // Un pedido por id: en la lista o entre los que la pantalla lee aparte.
+  const buscarPedido = (id) =>
+    pedidos.find(p => p.id === id) || (extrasRef?.current || []).find(p => p.id === id)
+
   const createPedido = async ({
     canal, mesa, notas, items, descuento_porcentaje = 0,
     cliente_nombre = null, cliente_telefono = null, cliente_direccion = null,
     afecta_caja = true, medio_pago = null, fecha = null, cerrar = false,
-    costo_envio = 0, envio_zona = null, programado_para = null,
+    costo_envio = 0, envio_zona = null, programado_para = null, adelanto = null,
   }) => {
     const normalizedItems = normalizePedidoItems(items)
     const descuento = clampDiscount(descuento_porcentaje)
@@ -245,8 +281,19 @@ export function usePedidos(options = {}) {
         }
       }
 
+      // Pago adelantado de un pedido programado: se anota aparte, no es un
+      // cobro. Si falla, el pedido ya quedó cargado: se avisa, no se pierde.
+      let aviso = null
+      if (adelanto && Number(adelanto.monto) > 0) {
+        try {
+          await registrarAdelanto({ pedidoId, monto: adelanto.monto, medio: adelanto.medio, nroOp: adelanto.nroOp, notas: adelanto.notas })
+        } catch (e) {
+          aviso = `El pedido se cargó, pero el pago adelantado no se pudo anotar: ${e.message} Se puede anotar abriendo el pedido.`
+        }
+      }
+
       fetchPedidos()
-      return { pedidoId }
+      return { pedidoId, aviso }
     }
     const { data, error } = await supabase.rpc('crear_pedido_con_items', {
       p_canal: canal,
@@ -392,7 +439,7 @@ export function usePedidos(options = {}) {
   }
 
   const cerrarPedido = async (id) => {
-    const pedido = pedidos.find(p => p.id === id)
+    const pedido = buscarPedido(id)
     if (!pedido) return new Error('Pedido no encontrado')
     if (pedido.estado === 'cancelado') return new Error('No se puede cerrar un pedido cancelado')
 
@@ -450,7 +497,7 @@ export function usePedidos(options = {}) {
    * reabrir facturados (editar con aviso fiscal) vía UPDATE directo.
    */
   const reabrirPedido = async (id, { force = false } = {}) => {
-    const pedido = pedidos.find(p => p.id === id)
+    const pedido = buscarPedido(id)
     if (!pedido) return new Error('Pedido no encontrado')
     if (pedido.estado === 'cancelado') {
       return new Error('No se puede reabrir un pedido cancelado.')
@@ -493,7 +540,7 @@ export function usePedidos(options = {}) {
    * restaurar facturados (con aviso fiscal) vía UPDATE directo.
    */
   const reactivarPedido = async (id, { force = false } = {}) => {
-    const pedido = pedidos.find(p => p.id === id)
+    const pedido = buscarPedido(id)
     if (!force && pedido && getAuthorizedComprobante(pedido)) {
       return new Error('No se puede restablecer un pedido ya facturado.')
     }
@@ -526,7 +573,7 @@ export function usePedidos(options = {}) {
   // Recalcula el total del pedido a partir de sus items, su descuento y su envío.
   // envioOverride permite forzar un envío nuevo (al editarlo) sin esperar al estado.
   const recalcularTotalPedido = async (pedidoId, envioOverride) => {
-    const pedido = pedidos.find(p => p.id === pedidoId)
+    const pedido = buscarPedido(pedidoId)
     const { data: itemsActuales } = await supabase
       .from('pedido_items')
       .select('precio_unitario, cantidad')
@@ -696,7 +743,7 @@ export function usePedidos(options = {}) {
 
   // Descuento tipo gift card sobre una orden (delivery / take away).
   const aplicarDescuentoOrden = async (pedidoId, { tipo, valor, alcance, seleccionIds }) => {
-    const pedido = pedidos.find(p => p.id === pedidoId)
+    const pedido = buscarPedido(pedidoId)
     const itemsPedido = pedido?.pedido_items || []
     const costoEnvio = Number(pedido?.costo_envio || 0)
     const res = await aplicarDescLib({ pedidoId, items: itemsPedido, tipo, valor, alcance, seleccionIds, costoEnvio })
@@ -705,7 +752,7 @@ export function usePedidos(options = {}) {
   }
 
   const quitarDescuentoOrden = async (pedidoId) => {
-    const pedido = pedidos.find(p => p.id === pedidoId)
+    const pedido = buscarPedido(pedidoId)
     const itemsPedido = pedido?.pedido_items || []
     const costoEnvio = Number(pedido?.costo_envio || 0)
     const res = await quitarDescLib({ pedidoId, items: itemsPedido, costoEnvio })
@@ -773,7 +820,7 @@ export function usePedidos(options = {}) {
 
   return {
     pedidos, grouped, stats,
-    loading, error,
+    loading, error, adelantosDisponibles,
     createPedido, avanzarEstado, marcarItemListo, tomarTanda, marcarTandaLista, tomarItem, marcarItemServido, cerrarPedido, cancelarPedido,
     reabrirPedido, reactivarPedido, agregarItemsPedido, updateItemCantidadPedido, removeItemPedido,
     aplicarDescuentoOrden, quitarDescuentoOrden, actualizarEnvioPedido, actualizarDatosPedido,

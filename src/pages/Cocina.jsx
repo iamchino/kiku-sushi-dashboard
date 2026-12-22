@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { ChefHat, CheckCircle2, Flame, ArrowLeft, Clock, WifiOff, ConciergeBell } from 'lucide-react'
 import { usePedidos, getTipoPedido, itemVaACocina } from '../hooks/usePedidos'
+import { horaCorta } from '../lib/programados'
 import BotonNotifs from '../components/BotonNotifs'
 import { useNavigate } from 'react-router-dom'
 
@@ -49,7 +50,10 @@ function Elapsed({ createdAt, now }) {
       style={{ color: colors.color, background: colors.bg }}
     >
       <Clock size={11} />
-      {mins === 0 ? 'Ahora' : `${mins} min`}
+      {/* Un pedido con horario de salida todavía no "empezó": falta para su hora. */}
+      {mins < 0
+        ? (mins > -60 ? `en ${-mins} min` : `en ${Math.floor(-mins / 60)} h`)
+        : mins === 0 ? 'Ahora' : `${mins} min`}
     </span>
   )
 }
@@ -148,6 +152,13 @@ function KdsCard({ tarjeta, onAccion }) {
             ? <span className="text-base font-bold whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>Mesa {pedido.mesa}</span>
             : <span className="text-sm font-semibold capitalize" style={{ color: '#7FA6F0' }}>{pedido.canal}</span>
           }
+          {pedido.programado_para && !esSalon && (
+            <span data-kds-salida className="px-2 py-0.5 rounded text-[11px] font-bold whitespace-nowrap"
+              style={{ background: 'rgba(242,179,92,0.15)', color: '#F2B35C' }}
+              title="Horario de salida del pedido">
+              Sale {horaCorta(pedido.programado_para)}
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2">
           {esAgregado && columna !== 'listo' && (

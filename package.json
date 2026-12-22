@@ -22,6 +22,7 @@
     "verificar:descuento": "node --import ./scripts/registrar-resolver.mjs scripts/verificar-control-descuento.mjs",
     "verificar:kikulibre": "node --import ./scripts/registrar-resolver.mjs scripts/verificar-kiku-libre.mjs",
     "verificar:parcial": "node --import ./scripts/registrar-resolver.mjs scripts/verificar-pago-parcial.mjs",
+    "verificar:programados": "node --import ./scripts/registrar-resolver.mjs scripts/verificar-programados.mjs",
     "preview": "vite preview",
     "android:sync": "vite build && npx cap sync android",
     "android:open": "vite build && npx cap sync android && npx cap open android"

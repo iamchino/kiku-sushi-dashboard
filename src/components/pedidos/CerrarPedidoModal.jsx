@@ -27,6 +27,7 @@ import {
   cuentaTieneDatosFiscales, cuentaUsable, facturaDesdeCuenta,
 } from '../../lib/cuentasCorrientes'
 import { validarCobroCuentaCorriente } from '../../lib/cuentasCorrientesApi'
+import { resumenAdelanto, avisoAlCerrar } from '../../lib/programados'
 
 const MEDIOS_PAGO = [
   { id: 'efectivo',         label: 'Efectivo',          icon: Banknote,   color: '#5FD3A3' },
@@ -83,10 +84,12 @@ export default function CerrarPedidoModal({ open, pedido, onClose, onCerrarPedid
     setLoading(false)
     setError(null)
     setDividir(false)
-    setLineas([nuevaLinea('efectivo', Math.round(Number(pedido?.total || 0)))])
+    // Con pago adelantado se cobra solo lo que resta.
+    const previo = resumenAdelanto(pedido)
+    setLineas([nuevaLinea('efectivo', Math.round(previo.adelantado > 0 ? previo.resta : Number(pedido?.total || 0)))])
     setFactura(comprobanteInicial(pedido))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, pedido?.id, pedido?.total])
+  }, [open, pedido?.id, pedido?.total, pedido?.adelantos?.length])
 
   // Cuenta a la que se le factura: la elegida como único medio o la primera
   // línea a cuenta corriente del pago dividido.
@@ -110,33 +113,53 @@ export default function CerrarPedidoModal({ open, pedido, onClose, onCerrarPedid
 
   if (!open || !pedido) return null
 
+  // Pago adelantado (SQL 70): la base lo suma sola a la caja cuando el pedido
+  // se cierra. Acá se cobra LO QUE RESTA; si no resta nada, no se cobra nada.
+  const adel = resumenAdelanto(pedido)
+  const hayAdelanto = adel.adelantado > 0
+  const aCobrar = hayAdelanto ? adel.resta : Number(pedido.total || 0)
+  const soloAdelanto = hayAdelanto && aCobrar <= 0
+  const sobraAdelanto = adel.sobra > 0
+
   const mediosPago = cuentasCC.length > 0
     ? [...MEDIOS_PAGO.filter(m => m.id !== 'sin_pago'), MEDIO_CC, ...MEDIOS_PAGO.filter(m => m.id === 'sin_pago')]
     : MEDIOS_PAGO
   const esCuentaCorriente = medio === MEDIO_CUENTA_CORRIENTE
   const cuentaCc = cuentasCC.find(c => c.id === cuentaCcId) || null
   const cuentaCcOk = !esCuentaCorriente
-    || (cuentaUsable(cuentaCc) && Number(pedido.total || 0) <= Number(cuentaCc.saldo || 0) + 1)
+    || (cuentaUsable(cuentaCc) && aCobrar <= Number(cuentaCc.saldo || 0) + 1)
 
   const needsNroOp = TARJETAS.has(medio)
   const nroOpOk = needsNroOp ? String(nroOp).trim().length > 0 : true
   const fiscalDisponible = Boolean(arcaReady || comprobanteAutorizado)
-  const pagoOk = dividir ? lineasValidas(lineas, pedido.total, cuentasCC) : (nroOpOk && cuentaCcOk)
-  const canSubmit = !loading && pagoOk && (ticket !== 'fiscal' || fiscalDisponible)
-  const medioTicket = dividir ? resumenMedios(lineas) : medio
+  const pagoOk = soloAdelanto
+    ? true
+    : dividir ? lineasValidas(lineas, aCobrar, cuentasCC) : (nroOpOk && cuentaCcOk)
+  const canSubmit = !loading && pagoOk && !sobraAdelanto && (ticket !== 'fiscal' || fiscalDisponible)
+  // Lo que dice el ticket: con adelanto, cada pago con su importe.
+  const lineasResto = soloAdelanto
+    ? []
+    : dividir ? lineas : (medio !== 'sin_pago' ? [{ medio, monto: Math.round(aCobrar) }] : [])
+  const medioTicket = hayAdelanto
+    ? resumenMedios([...adel.lineas.map(a => ({ medio: a.medio_pago, monto: Math.round(Number(a.monto) || 0) })), ...lineasResto])
+    : (dividir ? resumenMedios(lineas) : medio)
   // Lo que se va a registrar en `pagos` (null = "Sin pago": no registra nada).
-  const pagosPlaneados = dividir
+  // El adelanto no va acá: lo suma la base al cerrar.
+  const pagosPlaneados = soloAdelanto
+    ? null
+    : dividir
     ? lineasAPagos(lineas)
     : (medio !== 'sin_pago'
         ? [{
             medio_pago: medio,
-            monto: pedido.total,
+            monto: aCobrar,
             numero_operacion: needsNroOp ? nroOp.trim() : (esCuentaCorriente ? (nroOpCc.trim() || null) : null),
             ...(esCuentaCorriente ? { cuenta_corriente_id: cuentaCcId } : {}),
           }]
         : null)
 
   const submit = async () => {
+    if (sobraAdelanto) { setError(avisoAlCerrar(pedido)); return }
     if (!pagoOk) {
       setError(dividir
         ? 'El total dividido tiene que coincidir con el monto a cobrar (y lo que va a cuenta corriente no puede superar su saldo).'
@@ -206,7 +229,10 @@ export default function CerrarPedidoModal({ open, pedido, onClose, onCerrarPedid
         <header className="flex items-center justify-between px-5 py-4" style={{ borderBottom: '1px solid var(--border)' }}>
           <div>
             <p className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>{title}</p>
-            <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>Total ${formatMoney(pedido.total || 0)}</p>
+            <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }} data-cerrar-total>
+              Total ${formatMoney(pedido.total || 0)}
+              {hayAdelanto && !sobraAdelanto && (soloAdelanto ? ' · ya pagado' : ` · resta cobrar $${formatMoney(aCobrar)}`)}
+            </p>
           </div>
           <button
             type="button"
@@ -230,10 +256,22 @@ export default function CerrarPedidoModal({ open, pedido, onClose, onCerrarPedid
             </div>
           )}
 
-          <section>
+          {hayAdelanto && (
+            <div data-cerrar-adelanto
+              className="flex items-start gap-2 rounded-lg p-3 text-xs leading-5"
+              style={sobraAdelanto
+                ? { background: 'rgba(227,77,107,0.08)', border: '1px solid rgba(227,77,107,0.2)', color: '#F2708C' }
+                : { background: 'rgba(95,211,163,0.08)', border: '1px solid rgba(95,211,163,0.18)', color: '#5FD3A3' }}
+            >
+              <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
+              <span>{avisoAlCerrar(pedido)}</span>
+            </div>
+          )}
+
+          <section style={soloAdelanto || sobraAdelanto ? { display: 'none' } : undefined}>
             <div className="mb-2 flex items-center justify-between">
               <p className="text-[10px] font-semibold uppercase tracking-widest" style={{ color: 'var(--text-muted)' }}>
-                Medio de pago
+                {hayAdelanto ? `Lo que resta ($${formatMoney(aCobrar)}), ¿con qué lo paga?` : 'Medio de pago'}
               </p>
               <label className="flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer" style={{ color: dividir ? 'var(--accent-lift)' : 'var(--text-muted)' }}>
                 <input type="checkbox" checked={dividir} onChange={e => { setDividir(e.target.checked); setError(null) }} disabled={loading} className="h-3.5 w-3.5 accent-[var(--accent)]" />
@@ -242,7 +280,7 @@ export default function CerrarPedidoModal({ open, pedido, onClose, onCerrarPedid
             </div>
 
             {dividir ? (
-              <SplitPagoLines total={pedido.total} lineas={lineas} setLineas={setLineas} cuentas={cuentasCC} />
+              <SplitPagoLines total={aCobrar} lineas={lineas} setLineas={setLineas} cuentas={cuentasCC} />
             ) : (
               <>
                 <div className="grid grid-cols-2 gap-2">
@@ -301,10 +339,10 @@ export default function CerrarPedidoModal({ open, pedido, onClose, onCerrarPedid
                     setCuentaId={id => { setCuentaCcId(id); setError(null) }}
                     nroOp={nroOpCc}
                     setNroOp={setNroOpCc}
-                    total={pedido.total}
+                    total={aCobrar}
                     disabled={loading}
                     onDividir={cuenta => {
-                      const total = Math.round(Number(pedido.total || 0))
+                      const total = Math.round(aCobrar)
                       const aCuenta = Math.floor(Number(cuenta.saldo || 0))
                       setLineas([
                         nuevaLinea(MEDIO_CUENTA_CORRIENTE, aCuenta, { cuentaId: cuenta.id, nroOp: nroOpCc }),

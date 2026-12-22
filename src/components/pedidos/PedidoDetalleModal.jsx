@@ -4,7 +4,7 @@ import {
   X, Printer, Ban, Receipt, User, Phone, MapPin,
   Clock, Tag, ExternalLink, AlertCircle, Loader2, Utensils, Truck,
   ShoppingBag, CheckCircle2, Lock, Plus, Minus, Trash2, Banknote, Gift, RotateCcw,
-  Pencil, AlertTriangle, CreditCard, Send, Wallet, Handshake,
+  Pencil, AlertTriangle, CreditCard, Send, Wallet, Handshake, CalendarClock, HandCoins,
 } from 'lucide-react'
 import { getEstadoSimple, getTipoPedido } from '../../hooks/usePedidos'
 import { useFacturacion } from '../../hooks/useFacturacion'
@@ -18,6 +18,10 @@ import AgregarItemsModal from '../mesas/AgregarItemsModal'
 import DescuentoModal from './DescuentoModal'
 import ComandaModal from './ComandaModal'
 import EditarDatosPedidoModal from './EditarDatosPedidoModal'
+import { fmtPlata } from '../../lib/finanzas'
+import {
+  esProgramado, estaAtrasado, sePuedeProgramar, resumenAdelanto, adelantosVigentes, medioEnPalabras, cuandoCorto, fechaCorta,
+} from '../../lib/programados'
 
 const TIPO_META = {
   salon:    { label: 'Para Comer Aquí', icon: Utensils,    color: 'var(--accent-lift)' },
@@ -71,6 +75,7 @@ export default function PedidoDetalleModal({
   pedido, onClose, onCerrarClick, onCancelar,
   onReabrir, onReactivar, onAgregarItems, onUpdateItemCantidad, onRemoveItem,
   onAplicarDescuento, onQuitarDescuento, onSetEnvio, onActualizarDatos,
+  onProgramar, onAdelanto,
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -141,6 +146,19 @@ export default function PedidoDetalleModal({
     ? pagos.map(p => ({ medio: p.medio_pago, monto: Number(p.monto) || 0, nroOp: p.numero_operacion || null }))
     : (pedido.medio_pago ? [{ medio: pedido.medio_pago, monto: Number(pedido.total) || 0, nroOp: null }] : [])
   const pagoDividido = pagoLineas.length > 1
+
+  // Pedido programado para otro día y pagos adelantados (SQL 70).
+  const programado = esProgramado(pedido)
+  const atrasado = estaAtrasado(pedido)
+  const adelantos = adelantosVigentes(pedido)
+  const resumenAd = resumenAdelanto(pedido)
+  // «Programar»: para llevar o delivery, abierto o ya cerrado (no cancelado).
+  const puedeProgramar = Boolean(onProgramar) && sePuedeProgramar(pedido) && simple !== 'cancelada'
+  // «Pago adelantado»: un pedido abierto que es para otro día (o que ya tiene
+  // algo adelantado) y todavía no se cobró.
+  const puedeAdelantar = Boolean(onAdelanto) && simple === 'activa' && sePuedeProgramar(pedido)
+    && (programado || atrasado || adelantos.length > 0 || Boolean(pedido.programado_para))
+    && pagos.length === 0
 
   // Edición de items: pedidos activos. Los facturados se permiten con aviso fiscal.
   const editable      = simple === 'activa'
@@ -638,6 +656,59 @@ export default function PedidoDetalleModal({
             )}
           </section>
 
+          {/* Pedido programado para otro día y lo que pagó por adelantado (SQL 70) */}
+          {(programado || atrasado) && (
+            <div data-detalle-programado className="rounded-lg p-3 text-xs flex items-start gap-2"
+              style={atrasado
+                ? { background: 'rgba(227,77,107,0.08)', border: '1px solid rgba(227,77,107,0.2)', color: '#F2708C' }
+                : { background: 'var(--accent-soft)', border: '1px solid var(--accent-border)', color: 'var(--accent-lift)' }}>
+              <CalendarClock size={14} className="flex-shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="font-semibold">
+                  {atrasado ? 'Era para el ' : 'Programado para el '}{cuandoCorto(pedido.programado_para)}
+                </p>
+                <p className="mt-0.5 opacity-90">
+                  {atrasado
+                    ? 'Quedó abierto. Si ya se entregó, cerralo; si no, cambiale la fecha con «Programar».'
+                    : 'No está en la cocina ni en la caja de hoy: aparece solo ese día.'}
+                  {pedido.cargado_at ? ` Se cargó el ${fechaCorta(pedido.cargado_at)}.` : ''}
+                </p>
+              </div>
+            </div>
+          )}
+          {adelantos.length > 0 && (
+            <section data-detalle-adelantos className="rounded-lg p-3 space-y-1.5"
+              style={{ background: 'var(--bg-input)', border: '1px solid var(--border)' }}>
+              <div className="flex items-center justify-between">
+                <p className="text-[10px] font-bold uppercase tracking-wide flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
+                  <HandCoins size={11} /> Pago adelantado
+                </p>
+                <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full"
+                  style={simple === 'completada'
+                    ? { background: 'rgba(95,211,163,0.12)', color: '#5FD3A3' }
+                    : { background: 'rgba(242,179,92,0.12)', color: '#F2B35C' }}>
+                  {simple === 'completada' ? 'Ya entró a la caja' : 'Entra a la caja al cerrar'}
+                </span>
+              </div>
+              {adelantos.map(a => (
+                <div key={a.id} className="flex items-center justify-between text-xs">
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    {medioEnPalabras(a.medio_pago)} · pagó el {String(a.recibido_el || '').slice(8, 10)}/{String(a.recibido_el || '').slice(5, 7)}
+                    {a.notas ? ` · ${a.notas}` : ''}
+                  </span>
+                  <span className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>{fmtPlata(a.monto)}</span>
+                </div>
+              ))}
+              {simple === 'activa' && (
+                <p className="pt-1 text-[11px] font-semibold" style={{ color: resumenAd.resta > 0 ? '#F2B35C' : '#5FD3A3' }}>
+                  {resumenAd.sobra > 0
+                    ? `Sobran ${fmtPlata(resumenAd.sobra)}: el pedido es de ${fmtPlata(resumenAd.total)}.`
+                    : resumenAd.resta > 0 ? `Resta cobrar ${fmtPlata(resumenAd.resta)}` : 'Está pago: no resta cobrar nada'}
+                </p>
+              )}
+            </section>
+          )}
+
           {/* Pago — cómo pagó el cliente (medios registrados; soporta split) */}
           {pagoLineas.length > 0 && (
             <section className="rounded-lg p-3 space-y-1.5"
@@ -772,6 +843,28 @@ export default function PedidoDetalleModal({
               <ExternalLink size={12} />
               Abrir mesa {pedido.mesa}
             </Link>
+          )}
+
+          {/* Pedidos programados: fecha para otro día y pago adelantado (SQL 70) */}
+          {(puedeProgramar || puedeAdelantar) && (
+            <div className={`grid gap-2 ${puedeProgramar && puedeAdelantar ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              {puedeProgramar && (
+                <button type="button" data-accion-programar onClick={() => onProgramar(pedido)}
+                  className="py-2.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 transition-all hover:scale-[1.01]"
+                  style={{ background: 'var(--bg-input)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
+                  title="Pasarlo a otro día. Si ya está cobrado, el cobro queda como pago adelantado">
+                  <CalendarClock size={14} /> {programado ? 'Cambiar la fecha' : 'Programar'}
+                </button>
+              )}
+              {puedeAdelantar && (
+                <button type="button" data-accion-adelanto onClick={() => onAdelanto(pedido)}
+                  className="py-2.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 transition-all hover:scale-[1.01]"
+                  style={{ background: 'var(--bg-input)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
+                  title="Anotar lo que ya pagó. No entra a la caja hasta que se cierre el pedido">
+                  <HandCoins size={14} /> Pago adelantado
+                </button>
+              )}
+            </div>
           )}
 
           {/* Editar todos los datos: fecha, hora, cliente, mesa, notas, tipo */}

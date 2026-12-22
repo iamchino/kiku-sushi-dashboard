@@ -28,7 +28,7 @@ $PG -d $DB -q -c "do \$\$ begin
 end \$\$"
 # Migraciones opcionales: "si" = todas, "no" = ninguna, o una lista separada
 # por comas de palabras del nombre (p. ej. "cuentas_corrientes").
-OPCIONALES="20261112000000_cuentas_corrientes 20261113000000_cashflow_mensual 20261114000000_stock_compras 20261115000000_iva_ventas 20261116000000_pedidos_sin_factura 20261117000000_canje_y_saldos_cuentas 20261118000000_gastos_fijos 20261118010000_iva_compras 20261123000000_fichar_sin_qr 20261125000000_empleados_legajo_carnet 20261127000000_stock_descuento_control 20261130000000_kiku_libre_horario 20261130010000_omakase_horario 20261221000000_asignar_pagos_por_permiso 20261221010000_pagos_parciales"
+OPCIONALES="20261112000000_cuentas_corrientes 20261113000000_cashflow_mensual 20261114000000_stock_compras 20261115000000_iva_ventas 20261116000000_pedidos_sin_factura 20261117000000_canje_y_saldos_cuentas 20261118000000_gastos_fijos 20261118010000_iva_compras 20261123000000_fichar_sin_qr 20261125000000_empleados_legajo_carnet 20261127000000_stock_descuento_control 20261130000000_kiku_libre_horario 20261130010000_omakase_horario 20261221000000_asignar_pagos_por_permiso 20261221010000_pagos_parciales 20261222000000_pedidos_programados"
 A_PEDIDO="20261221020000_menu_cuentas_a_pagar"
 TODAS=no
 for palabra in $(echo "$CON" | tr ',' ' '); do [ "$palabra" = "si" ] && TODAS=si; done

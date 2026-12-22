@@ -1,10 +1,12 @@
 import { useState, useEffect, useMemo } from 'react'
-import { X, Plus, Minus, Trash2, Search, Loader2, ShoppingBag, Printer } from 'lucide-react'
+import { X, Plus, Minus, Trash2, Search, Loader2, ShoppingBag, Printer, CalendarClock } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { normalizeSearch } from '../../utils/normalize'
 import { printComanda } from '../../lib/printing'
 import { calculateDiscountAmount, calculateOrderSubtotal, calculateOrderTotal, clampDiscount, parseCurrencyValue } from '../../lib/orders'
 import { fetchEnvioConfig, costoDeZona } from '../../lib/envio'
+import { esParaOtroDia, cuandoCorto, validarAdelanto, MEDIOS_ADELANTO } from '../../lib/programados'
+import { fmtPlata } from '../../lib/finanzas'
 
 // El canal "salón" se gestiona ahora desde /mesas (mesa abierta → pedido vinculado).
 // Solo dejamos canales de takeaway / delivery aquí.
@@ -14,7 +16,7 @@ const CANALES = [
   { id: 'pedidosya', label: '🟡  PedidosYa'  },
 ]
 
-export default function NuevoPedidoModal({ open, onClose, onSave, canalInicial = 'delivery' }) {
+export default function NuevoPedidoModal({ open, onClose, onSave, canalInicial = 'delivery', adelantosDisponibles = false, onAviso }) {
   const [canal,   setCanal]   = useState(canalInicial)
   const [mesa,    setMesa]    = useState('')
   const [notas,   setNotas]   = useState('')
@@ -33,12 +35,20 @@ export default function NuevoPedidoModal({ open, onClose, onSave, canalInicial =
   const [loadingMenu, setLoadingMenu] = useState(false)
   const [saving,  setSaving]  = useState(false)
   const [error,   setError]   = useState(null)
-  const [printOnSave, setPrintOnSave] = useState(true)
+  // Imprimir la comanda al crear: null = lo de siempre (sí; un pedido para
+  // otro día, no: su comanda se imprime ese día). Si lo tildan a mano, manda eso.
+  const [printManual, setPrintManual] = useState(null)
   const [variantePopup, setVariantePopup] = useState(null) // menu item que necesita elegir variante
   // Orden "ya cobrada / no afecta caja": se asienta con su fecha y medio, sin tocar el arqueo.
   const [yaCobrada, setYaCobrada] = useState(false)
   const [fechaPedido, setFechaPedido] = useState('')
   const [medioPago, setMedioPago] = useState('efectivo')
+  // Pedido programado para otro día: lo que el cliente ya pagó (no es un cobro,
+  // entra a la caja recién cuando se cierra el pedido).
+  const [adelantoModo, setAdelantoModo] = useState('no') // 'no' | 'todo' | 'sena'
+  const [adelantoMonto, setAdelantoMonto] = useState('')
+  const [adelantoMedio, setAdelantoMedio] = useState('transferencia')
+  const [adelantoNro, setAdelantoNro] = useState('')
 
   // Carga la config de envío (base + zonas) al abrir. Si es delivery y todavía
   // no se cargó un costo, lo prellena con la base.
@@ -101,10 +111,21 @@ export default function NuevoPedidoModal({ open, onClose, onSave, canalInicial =
     } else {
       setCanal(canalInicial); setMesa(''); setNotas(''); setProgramadoPara(''); setDescuentoPorcentaje(''); setCostoEnvio('')
       setClienteNombre(''); setClienteTelefono(''); setClienteDireccion('')
-      setItems([]); setSearch(''); setError(null); setPrintOnSave(true); setVariantePopup(null)
+      setItems([]); setSearch(''); setError(null); setPrintManual(null); setVariantePopup(null)
       setYaCobrada(false); setFechaPedido(''); setMedioPago('efectivo')
+      setAdelantoModo('no'); setAdelantoMonto(''); setAdelantoMedio('transferencia'); setAdelantoNro('')
     }
   }, [open, canalInicial])
+
+  // ¿El horario de salida es para otro día? Entonces es un pedido programado.
+  const paraOtroDia = Boolean(programadoPara) && esParaOtroDia({ programado_para: new Date(programadoPara) })
+  const printOnSave = printManual ?? !paraOtroDia
+  // «Ya cobrada» no va con un pedido para otro día, ni el adelanto con uno de hoy.
+  useEffect(() => {
+    if (!open) return
+    if (paraOtroDia) setYaCobrada(false)
+    else setAdelantoModo('no')
+  }, [paraOtroDia, open])
 
   const filtered = useMemo(() => {
     if (!search.trim()) return menuItems
@@ -183,9 +204,22 @@ export default function NuevoPedidoModal({ open, onClose, onSave, canalInicial =
     e.preventDefault()
     if (items.length === 0) { setError('Agrega al menos un item al pedido.'); return }
 
+    // Pago adelantado de un pedido programado.
+    let adelanto = null
+    if (paraOtroDia && adelantosDisponibles && adelantoModo !== 'no') {
+      const v = validarAdelanto({
+        monto: adelantoModo === 'todo' ? total : adelantoMonto,
+        medio: adelantoMedio, nroOp: adelantoNro, resta: total,
+      })
+      if (!v.ok) { setError(v.error); return }
+      adelanto = { monto: v.monto, medio: adelantoMedio, nroOp: adelantoNro.trim() || null }
+    }
+
     // Fecha real: si la cargan, se setea created_at a esa fecha (mediodía local
     // para evitar correrse de día por la zona horaria).
-    const fechaISO = yaCobrada && fechaPedido
+    // Un pedido para otro día nunca se carga como «ya cobrada».
+    const cobrada = yaCobrada && !paraOtroDia
+    const fechaISO = cobrada && fechaPedido
       ? new Date(`${fechaPedido}T12:00:00`).toISOString()
       : null
 
@@ -210,10 +244,11 @@ export default function NuevoPedidoModal({ open, onClose, onSave, canalInicial =
       cliente_direccion: clienteDireccion.trim() || null,
       items,
       // Orden ya cobrada / sin impacto en caja.
-      afecta_caja: !yaCobrada,
-      medio_pago:  yaCobrada ? medioPago : null,
+      afecta_caja: !cobrada,
+      medio_pago:  cobrada ? medioPago : null,
       fecha:       fechaISO,
-      cerrar:      yaCobrada,
+      cerrar:      cobrada,
+      adelanto,
     }
     setSaving(true)
     setError(null)
@@ -225,6 +260,8 @@ export default function NuevoPedidoModal({ open, onClose, onSave, canalInicial =
       setError(err.message || 'Error al guardar.')
       return
     }
+
+    if (result?.aviso) onAviso?.(result.aviso)
 
     if (printOnSave) {
       printComanda({
@@ -332,8 +369,77 @@ export default function NuevoPedidoModal({ open, onClose, onSave, canalInicial =
                   />
                   <p className="text-[10px]" style={{ color: 'var(--text-xmuted)' }}>
                     Cuándo tiene que salir el pedido. Si lo dejás vacío, es inmediato.
+                    Con una fecha de mañana en adelante queda como pedido programado.
                   </p>
                 </div>
+
+                {/* Pedido programado para otro día */}
+                {paraOtroDia && (
+                  <div data-programado-aviso className="rounded-lg p-3 space-y-2.5"
+                    style={{ background: 'var(--accent-soft)', border: '1px solid var(--accent-border)' }}>
+                    <p className="flex items-start gap-2 text-xs leading-5" style={{ color: 'var(--accent-lift)' }}>
+                      <CalendarClock size={14} className="mt-0.5 flex-shrink-0" />
+                      <span>
+                        <strong>Pedido programado para el {cuandoCorto(new Date(programadoPara))}.</strong>{' '}
+                        {adelantosDisponibles
+                          ? 'No va a cocina ni a la caja de hoy: queda en Órdenes → Programados y aparece solo ese día.'
+                          : 'Queda en Órdenes → Programados y en cocina aparece ese día.'}
+                      </span>
+                    </p>
+                    {adelantosDisponibles && (
+                      <div className="space-y-2">
+                        <p className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>¿Ya lo pagó?</p>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {[['no', 'Todavía no'], ['todo', 'Sí, todo'], ['sena', 'Dejó una seña']].map(([id, label]) => (
+                            <button key={id} type="button" data-adelanto-modo={id}
+                              onClick={() => { setAdelantoModo(id); setError(null) }}
+                              className="px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors"
+                              style={adelantoModo === id
+                                ? { background: 'var(--bg-active)', color: 'var(--accent-lift)', border: '1px solid var(--accent-border)' }
+                                : { background: 'var(--bg-card)', color: 'var(--text-muted)', border: '1px solid var(--border)' }}>
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                        {adelantoModo !== 'no' && (
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            {adelantoModo === 'sena' && (
+                              <input
+                                type="text" inputMode="decimal" aria-label="Cuánto dejó de seña"
+                                value={adelantoMonto} onChange={e => { setAdelantoMonto(e.target.value); setError(null) }}
+                                placeholder="Cuánto dejó"
+                                className="w-full px-3 py-2 rounded-lg text-sm outline-none"
+                                style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
+                              />
+                            )}
+                            <select
+                              aria-label="Con qué pagó"
+                              value={adelantoMedio} onChange={e => { setAdelantoMedio(e.target.value); setError(null) }}
+                              className="w-full px-3 py-2 rounded-lg text-sm outline-none"
+                              style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}>
+                              {MEDIOS_ADELANTO.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+                            </select>
+                            {adelantoMedio.startsWith('tarjeta') && (
+                              <input
+                                type="text" aria-label="Número de operación"
+                                value={adelantoNro} onChange={e => setAdelantoNro(e.target.value)}
+                                placeholder="N° de operación del posnet"
+                                className="w-full px-3 py-2 rounded-lg text-sm outline-none"
+                                style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
+                              />
+                            )}
+                            <p className="sm:col-span-2 text-[10px] leading-4" style={{ color: 'var(--text-muted)' }}>
+                              {adelantoModo === 'todo'
+                                ? `Se anota como pagado por adelantado (${fmtPlata(total)}).`
+                                : 'Se anota como seña.'}{' '}
+                              No entra a la caja hasta que se cierre el pedido.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Cliente (opcional) */}
                 <div className="space-y-1.5">
@@ -573,8 +679,8 @@ export default function NuevoPedidoModal({ open, onClose, onSave, canalInicial =
             </div>
           </div>
 
-          {/* Orden ya cobrada / no afecta caja */}
-          <div className="px-6 pt-3" style={{ borderTop: '1px solid var(--border)' }}>
+          {/* Orden ya cobrada / no afecta caja (no va con un pedido para otro día) */}
+          <div className="px-6 pt-3" style={{ borderTop: '1px solid var(--border)', display: paraOtroDia ? 'none' : undefined }}>
             <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
               <input
                 type="checkbox"
@@ -631,7 +737,7 @@ export default function NuevoPedidoModal({ open, onClose, onSave, canalInicial =
                   <input
                     type="checkbox"
                     checked={printOnSave}
-                    onChange={e => setPrintOnSave(e.target.checked)}
+                    onChange={e => setPrintManual(e.target.checked)}
                     className="h-4 w-4 accent-[var(--accent)]"
                   />
                   <Printer size={13} />

@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import {
   Plus, RefreshCw, Search, Utensils, ShoppingBag, Truck, LayoutList,
   ClipboardList, Printer, ChevronRight, ChevronDown, Ban, Loader2,
-  Lock, Trash2, Pencil, RotateCcw,
+  Lock, Trash2, Pencil, RotateCcw, CalendarClock, X,
 } from 'lucide-react'
 import { usePedidos, getTipoPedido, getEstadoSimple, ESTADO_SIGUIENTE } from '../hooks/usePedidos'
 import { getAuthorizedComprobante } from '../lib/fiscal'
@@ -12,6 +12,11 @@ import NuevoPedidoModal from '../components/pedidos/NuevoPedidoModal'
 import CerrarPedidoModal from '../components/pedidos/CerrarPedidoModal'
 import ElegirMesaModal from '../components/pedidos/ElegirMesaModal'
 import PedidoDetalleModal from '../components/pedidos/PedidoDetalleModal'
+import AgendaProgramados from '../components/pedidos/AgendaProgramados'
+import { useAgenda } from '../hooks/useAgenda'
+import AdelantoModal from '../components/pedidos/AdelantoModal'
+import ProgramarModal from '../components/pedidos/ProgramarModal'
+import { esProgramado, marcaAdelanto, cuandoCorto } from '../lib/programados'
 import { printComanda, formatMoney } from '../lib/printing'
 
 const TABS = [
@@ -19,6 +24,7 @@ const TABS = [
   { id: 'llevar',   label: 'Para Llevar',     icon: ShoppingBag },
   { id: 'delivery', label: 'Delivery',        icon: Truck       },
   { id: 'todas',    label: 'Todas',           icon: LayoutList  },
+  { id: 'programados', label: 'Programados',  icon: CalendarClock },
   { id: 'papelera', label: 'Papelera',        icon: Trash2      },
 ]
 
@@ -127,6 +133,12 @@ export default function PedidosPage() {
   const tipoMenuRef = useRef(null)
   const [pedidoSel, setPedidoSel] = useState(null)
   const [cerrarTarget, setCerrarTarget] = useState(null)
+  // Pedidos programados (SQL 70): pago adelantado, «Programar» y el aviso de
+  // lo que se acaba de hacer.
+  const [adelantoTarget, setAdelantoTarget] = useState(null)
+  const [programarTarget, setProgramarTarget] = useState(null)
+  const [aviso, setAviso] = useState(null)
+  const agendaRef = useRef([])
   const [searchParams, setSearchParams] = useSearchParams()
   const focusId = searchParams.get('focus')
 
@@ -177,7 +189,7 @@ export default function PedidosPage() {
   }
 
   const {
-    pedidos, loading, error,
+    pedidos, loading, error, adelantosDisponibles,
     createPedido, avanzarEstado, cerrarPedido, cancelarPedido, refetch,
     reabrirPedido, reactivarPedido, agregarItemsPedido, updateItemCantidadPedido, removeItemPedido,
     aplicarDescuentoOrden, quitarDescuentoOrden, actualizarEnvioPedido, actualizarDatosPedido,
@@ -185,15 +197,53 @@ export default function PedidosPage() {
     mode: 'range',
     dateFrom: fechaDesde || last7,
     dateTo:   fechaHasta || today,
+    extrasRef: agendaRef,
   })
+
+  // La agenda de programados: se busca aparte, por horario de salida. Las
+  // acciones de Órdenes (cerrar, descuento, envío…) también tienen que
+  // encontrar esos pedidos, que no están en la lista por fecha.
+  const agenda = useAgenda({ activa: tab === 'programados', senal: pedidos })
+  useEffect(() => { agendaRef.current = agenda.pedidos }, [agenda.pedidos])
+  const hayAdelantos = adelantosDisponibles === true || agenda.disponible === true
 
   // Mantener el pedido abierto en el modal sincronizado con la lista en vivo
   // (realtime): al agregar/quitar items o reabrir, el modal refleja los cambios.
+  // Un pedido programado para otro día no está en la lista: está en la agenda.
   useEffect(() => {
     if (!pedidoSel) return
-    const fresh = pedidos.find(p => p.id === pedidoSel.id)
+    const fresh = pedidos.find(p => p.id === pedidoSel.id) || agenda.pedidos.find(p => p.id === pedidoSel.id)
     if (fresh && fresh !== pedidoSel) setPedidoSel(fresh)
-  }, [pedidos, pedidoSel])
+  }, [pedidos, agenda.pedidos, pedidoSel])
+
+  // Crear un pedido: si quedó programado para otro día, la agenda se entera.
+  const crearPedido = async (payload) => {
+    const r = await createPedido(payload)
+    if (payload?.programado_para) agenda.recargar()
+    return r
+  }
+
+  // Cancelar: si el pedido tenía plata adelantada, hay que devolverla. Se avisa
+  // y queda anotado en la papelera.
+  const cancelar = async (id) => {
+    const p = pedidos.find(x => x.id === id) || agenda.pedidos.find(x => x.id === id)
+    const marca = p ? marcaAdelanto({ ...p, estado: 'cancelado' }) : null
+    const err = await cancelarPedido(id)
+    if (!err) {
+      if (marca) setAviso(`El pedido se canceló. ${marca.texto} (${marca.detalle}). Queda anotado en la papelera.`)
+      agenda.recargar()
+    }
+    return err
+  }
+
+  // Lo que devuelven «Programar» y «Pago adelantado» al cerrarse.
+  const trasCambio = (result, { cerrarDetalle = false } = {}) => {
+    if (!result?.changed) return
+    if (result.mensaje) setAviso(result.mensaje)
+    if (cerrarDetalle) setPedidoSel(null)
+    refetch()
+    agenda.recargar()
+  }
 
   // Si venimos de una notificación con ?focus=<id>, abrimos automáticamente
   // el detalle de ese pedido cuando termina de cargar.
@@ -263,7 +313,7 @@ export default function PedidosPage() {
       }
       return true
     })
-    const counts = { todas: base.length, salon: 0, llevar: 0, delivery: 0, papelera: 0 }
+    const counts = { todas: base.length, salon: 0, llevar: 0, delivery: 0, papelera: 0, programados: agenda.cuantos }
     base.forEach(p => { counts[getTipoPedido(p)]++ })
     // Papelera: total de canceladas (independiente de los filtros de estado /
     // facturación), respetando solo la búsqueda.
@@ -278,7 +328,7 @@ export default function PedidosPage() {
       return code.includes(q) || mesa.includes(q) || cliente.includes(q) || tel.includes(q)
     }).length
     return counts
-  }, [pedidos, estadoFiltro, facturacion, search])
+  }, [pedidos, estadoFiltro, facturacion, search, agenda.cuantos])
 
   return (
     <div className="flex flex-col h-full">
@@ -436,8 +486,25 @@ export default function PedidosPage() {
         </div>
       )}
 
+      {aviso && (
+        <div className="mx-4 md:mx-6 mt-3 px-4 py-3 rounded-xl text-sm flex-shrink-0 flex items-start justify-between gap-3" data-aviso-pedidos
+          style={{ background: 'rgba(95,211,163,0.08)', border: '1px solid rgba(95,211,163,0.18)', color: '#5FD3A3' }}>
+          <span>{aviso}</span>
+          <button type="button" onClick={() => setAviso(null)} aria-label="Cerrar aviso" className="flex-shrink-0 opacity-70 hover:opacity-100">
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       <div className="flex-1 overflow-auto">
-        {loading ? (
+        {tab === 'programados' ? (
+          <AgendaProgramados
+            agenda={agenda}
+            onSelect={setPedidoSel}
+            onCerrar={setCerrarTarget}
+            onAdelanto={setAdelantoTarget}
+          />
+        ) : loading ? (
           <SkeletonTable />
         ) : tab === 'papelera' ? (
           <PapeleraView
@@ -472,7 +539,7 @@ export default function PedidosPage() {
                     onCerrarClick={() => setCerrarTarget(p)}
                     onEditarClick={() => handleEditarCerrada(p)}
                     onAvanzar={avanzarEstado}
-                    onCancelar={cancelarPedido}
+                    onCancelar={cancelar}
                   />
                 ))}
               </tbody>
@@ -487,7 +554,7 @@ export default function PedidosPage() {
                   onCerrarClick={() => setCerrarTarget(p)}
                   onEditarClick={() => handleEditarCerrada(p)}
                   onAvanzar={avanzarEstado}
-                  onCancelar={cancelarPedido}
+                  onCancelar={cancelar}
                 />
               ))}
             </div>
@@ -498,8 +565,10 @@ export default function PedidosPage() {
       <NuevoPedidoModal
         open={nuevoOpen}
         onClose={() => setNuevoOpen(false)}
-        onSave={createPedido}
+        onSave={crearPedido}
         canalInicial={nuevoCanal}
+        adelantosDisponibles={hayAdelantos}
+        onAviso={setAviso}
       />
 
       <ElegirMesaModal
@@ -513,7 +582,7 @@ export default function PedidosPage() {
         onClose={() => setPedidoSel(null)}
         onCerrarClick={() => setCerrarTarget(pedidoSel)}
         onAvanzar={avanzarEstado}
-        onCancelar={cancelarPedido}
+        onCancelar={cancelar}
         onReabrir={reabrirPedido}
         onReactivar={reactivarPedido}
         onAgregarItems={agregarItemsPedido}
@@ -523,6 +592,20 @@ export default function PedidosPage() {
         onQuitarDescuento={quitarDescuentoOrden}
         onSetEnvio={actualizarEnvioPedido}
         onActualizarDatos={actualizarDatosPedido}
+        onProgramar={hayAdelantos ? setProgramarTarget : null}
+        onAdelanto={hayAdelantos ? setAdelantoTarget : null}
+      />
+
+      <AdelantoModal
+        open={Boolean(adelantoTarget)}
+        pedido={adelantoTarget}
+        onClose={(result) => { setAdelantoTarget(null); trasCambio(result) }}
+      />
+
+      <ProgramarModal
+        open={Boolean(programarTarget)}
+        pedido={programarTarget}
+        onClose={(result) => { setProgramarTarget(null); trasCambio(result, { cerrarDetalle: true }) }}
       />
 
       <CerrarPedidoModal
@@ -534,6 +617,7 @@ export default function PedidosPage() {
           if (result?.closed) {
             setPedidoSel(null)
             refetch()
+            agenda.recargar()
           }
         }}
       />
@@ -754,6 +838,7 @@ function PedidoRow({ pedido, onSelect, onCerrarClick, onEditarClick, onAvanzar, 
               Sin caja
             </span>
           )}
+          <MarcasProgramado pedido={pedido} />
         </div>
       </td>
       <td className="px-4 py-3 text-right text-sm font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
@@ -809,6 +894,37 @@ function PedidoRow({ pedido, onSelect, onCerrarClick, onEditarClick, onAvanzar, 
   )
 }
 
+/** Marcas de un pedido programado: para cuándo es y qué pagó por adelantado. */
+function MarcasProgramado({ pedido }) {
+  const programado = esProgramado(pedido)
+  const marca = marcaAdelanto(pedido)
+  if (!programado && !marca) return null
+  return (
+    <>
+      {programado && (
+        <span data-marca-programado
+          className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full"
+          style={{ background: 'var(--accent-soft)', color: 'var(--accent-lift)' }}
+          title="Pedido programado para otro día">
+          <CalendarClock size={10} /> {cuandoCorto(pedido.programado_para)}
+        </span>
+      )}
+      {marca && (
+        <span data-marca-adelanto
+          className="inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full"
+          style={marca.tipo === 'pago' || marca.tipo === 'cerrado'
+            ? { background: 'rgba(95,211,163,0.12)', color: '#5FD3A3' }
+            : marca.tipo === 'sobra'
+              ? { background: 'rgba(227,77,107,0.12)', color: '#F2708C' }
+              : { background: 'rgba(242,179,92,0.12)', color: '#F2B35C' }}
+          title={marca.detalle}>
+          {marca.texto}
+        </span>
+      )}
+    </>
+  )
+}
+
 function PedidoMobileRow({ pedido, onSelect, onCerrarClick, onEditarClick, onAvanzar, onCancelar }) {
   const tipo      = getTipoPedido(pedido)
   const tipoMeta  = TIPO_META[tipo]
@@ -841,6 +957,7 @@ function PedidoMobileRow({ pedido, onSelect, onCerrarClick, onEditarClick, onAva
           <p className="text-[10px] mt-1" style={{ color: 'var(--text-xmuted)' }}>
             {fecha} {hora} · {facturado ? 'Facturado' : 'No facturado'}
           </p>
+          <div className="mt-1 flex flex-wrap gap-1 empty:hidden"><MarcasProgramado pedido={pedido} /></div>
           {canClose && (
             <button
               type="button"
@@ -958,6 +1075,7 @@ function PapeleraRow({ pedido, onSelect, onRestaurar }) {
                 Facturada
               </span>
             )}
+            <MarcasProgramado pedido={pedido} />
           </div>
           <p className="text-[11px] mt-0.5 truncate" style={{ color: 'var(--text-muted)' }}>
             {tipoMeta?.label}{pedido.mesa ? ` · Mesa ${pedido.mesa}` : ''} · {resumen.cuenta}
